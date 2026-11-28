@@ -46,6 +46,46 @@ constexpr std::uint32_t k_control_period = 10;
  */
 constexpr std::uint32_t k_prevention_grace_period = 50;
 
+/*
+ * BMS OK handling.
+ *
+ * The BMS OK output is currently not wired into the hardware shutdown latch, so the rear's sample of it is the only
+ * path by which a BMS fault deactivates TS. Inverter switching noise during TS-active running causes spurious segment
+ * undertemperature and unreliable measurement faults, which retrigger the BMS often enough under load that BMS OK can
+ * stay low for an entire run. The rear therefore looks at why the BMS is faulting, using the master and segment flags
+ * it receives over CAN:
+ *
+ * - If a serious fault (any master flag other than SegmentError, or any segment flag other than the noise-prone ones)
+ *   has been reported within k_bms_fault_memory, BMS OK low is acted on immediately (subject to the usual prevention
+ *   grace period).
+ * - Otherwise, if a noise-prone fault has been reported within k_bms_fault_memory, BMS OK low is ignored.
+ * - Otherwise the reason is unknown, and BMS OK low is only acted on once it has been continuously low for
+ *   k_bms_ok_low_delay. This also rides out short glitches on the sense pin itself.
+ *
+ * Whenever BMS OK low is being ignored, it is masked for shutdown cause computation (so downstream opens are still
+ * detected) but still reported in the shutdown causes seen telemetry.
+ */
+
+/**
+ * @brief The time in milliseconds that BMS OK must be continuously low with no known reason before it is acted on.
+ */
+constexpr std::uint32_t k_bms_ok_low_delay = 5000;
+
+/**
+ * @brief The time in milliseconds for which a reported BMS fault reason is remembered.
+ *
+ * The BMS holds BMS OK low for 1 s after its faults clear, so this must comfortably exceed that.
+ */
+constexpr std::uint32_t k_bms_fault_memory = 3000;
+
+/**
+ * @brief Segment faults known to be produced by switching noise during TS-active running, which are ignored as a
+ * reason for BMS OK being low. Disconnected is also excluded here since unfitted segment slots always report it; a
+ * fitted segment disconnecting is caught by the master's BadSegmentCount flag instead.
+ */
+constexpr bms::SegmentErrorFlags k_bms_noise_segment_errors(bms::SegmentError::Undertemperature,
+                                                            bms::SegmentError::UnreliableMeasurement);
+
 /**
  * @brief The voltage threshold to consider a fuse working relative to the maximum measured LVS voltage in millivolts.
  */
@@ -519,6 +559,12 @@ void control_task(void *) {
     // Keep track of when any TS prevention flag is first seen so that a debounce period can be implemented.
     std::optional<TickType_t> ts_prevention_flag_time;
 
+    // Keep track of when the BMS OK sample was first seen low so that it can be debounced, and when the BMS last
+    // reported serious and noise-prone faults.
+    std::optional<TickType_t> bms_ok_low_time;
+    std::optional<TickType_t> bms_serious_fault_time;
+    std::optional<TickType_t> bms_noise_fault_time;
+
     // Keep track of whether TS activation is currently allowed. The grace period only applies once it has been allowed.
     // This prevents TS from being activated if any flags are currently set.
     bool ts_allowed = false;
@@ -597,6 +643,56 @@ void control_task(void *) {
         }
         if (hal::gpio::read(k_dti_ok_sample)) {
             rear_shutdown_samples.set(RearShutdownSample::DtiOk);
+        }
+
+        // Classify the BMS' currently reported faults as serious or noise-prone. See the BMS OK handling comment at the
+        // top of the file.
+        const auto now = xTaskGetTickCount();
+        bool bms_serious_fault = false;
+        bool bms_noise_fault = false;
+        if (bms_status) {
+            auto serious_master_flags = bms_status->master_flags;
+            serious_master_flags.clear(bms::MasterError::SegmentError);
+            bms_serious_fault |= serious_master_flags.any_set();
+            bms_noise_fault |= bms_status->master_flags.is_set(bms::MasterError::SegmentError);
+        }
+        freertos::in_critical_section([&] {
+            for (const auto &segment : s_segments) {
+                auto serious_segment_flags = segment.error_flags;
+                serious_segment_flags.clear(bms::SegmentError::Disconnected);
+                serious_segment_flags.clear_all(k_bms_noise_segment_errors);
+                bms_serious_fault |= serious_segment_flags.any_set();
+                bms_noise_fault |= (segment.error_flags.value() & k_bms_noise_segment_errors.value()) != 0;
+            }
+        });
+        if (bms_serious_fault) {
+            bms_serious_fault_time.emplace(now);
+        }
+        if (bms_noise_fault) {
+            bms_noise_fault_time.emplace(now);
+        }
+        const bool bms_serious_fault_recent =
+            bms_serious_fault_time && now - *bms_serious_fault_time < pdMS_TO_TICKS(k_bms_fault_memory);
+        const bool bms_noise_fault_recent =
+            bms_noise_fault_time && now - *bms_noise_fault_time < pdMS_TO_TICKS(k_bms_fault_memory);
+
+        // Decide whether to ignore BMS OK being low. If ignored, mask it as OK so that it neither prevents TS nor hides
+        // any downstream shutdown open cause, but still report it in telemetry. A serious fault or the BMS being
+        // offline is always acted on.
+        if (rear_shutdown_samples.is_set(RearShutdownSample::BmsOk)) {
+            bms_ok_low_time.reset();
+        } else {
+            if (!bms_ok_low_time) {
+                bms_ok_low_time.emplace(now);
+            }
+            bool ignore_bms_ok_low = false;
+            if (bms_status && !bms_serious_fault_recent) {
+                ignore_bms_ok_low = bms_noise_fault_recent || now - *bms_ok_low_time < pdMS_TO_TICKS(k_bms_ok_low_delay);
+            }
+            if (ignore_bms_ok_low) {
+                rear_shutdown_samples.set(RearShutdownSample::BmsOk);
+                s_shutdown_causes_seen.fetch_or(1u << util::to_underlying(ShutdownCircuitOpenCause::BmsLatch));
+            }
         }
 
         // Compute a cause for the shutdown circuit being open.
