@@ -1,11 +1,3 @@
-[submodule "protodef"]
-	path = protodef
-	url = https://github.com/york-fs/protodef.git
-	branch = main
-[submodule "nanopb"]
-	path = nanopb
-	url = https://github.com/nanopb/nanopb.git
-	branch = master
 [submodule "freertos"]
 	path = freertos
 	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git

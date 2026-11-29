@@ -10,14 +10,6 @@ if(NOT ST_TRACE_PROGRAM)
     find_program(ST_TRACE_PROGRAM NAMES st-trace)
 endif()
 
-# Include nanopb.
-set(NANOPB_SRC_ROOT_FOLDER "${CMAKE_SOURCE_DIR}/nanopb")
-list(APPEND CMAKE_MODULE_PATH "${NANOPB_SRC_ROOT_FOLDER}/extra")
-find_package(Nanopb REQUIRED)
-
-# Generate protobuf header file.
-nanopb_generate_cpp(TARGET protodef "${CMAKE_SOURCE_DIR}/protodef/vehicle_data.proto")
-
 set(STM_LD_SCRIPT "${CMAKE_SOURCE_DIR}/system/STM32F103C8TX_FLASH.ld")
 
 function(add_stm_executable target)
@@ -106,7 +98,7 @@ elseif(BUILD_TARGET STREQUAL "stm32")
         src/miniprintf.c
         system/startup_stm32f103c8tx.s)
     target_include_directories(stm-base SYSTEM PUBLIC system)
-    target_link_libraries(stm-base PUBLIC nanopb shared)
+    target_link_libraries(stm-base PUBLIC shared)
     target_link_options(stm-base PUBLIC -T "${STM_LD_SCRIPT}")
 
     add_stm_executable(bms-segment

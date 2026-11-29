@@ -13,6 +13,4 @@ RUN apt-get update \
     git \
     libgtest-dev \
     ninja-build \
-    protobuf-compiler \
-    python3-protobuf \
  && rm -rf /var/lib/apt/lists/*
