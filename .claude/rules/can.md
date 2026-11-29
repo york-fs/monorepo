@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/**"
+  - "fw-f103/src/**"
   - "dashboard/**"
   - "docs/can/**"
 ---
@@ -8,10 +8,10 @@ paths:
 # CAN bus
 
 - Bus speed is 250 kbps everywhere (`config::k_can_speed`), set by the Elcon charger's fixed rate.
-- Node IDs are in `src/config.hh`: rear 1, front 2, BMS 3, precharge 4, DTI inverter 5, charger 6.
+- Node IDs are in `fw-f103/src/config.hh`: rear 1, front 2, BMS 3, precharge 4, DTI inverter 5, charger 6.
 - Internal messages use 29-bit extended IDs: `PRIO[2:0] | SUB_ID[7:0] | PACKET_ID[9:0] | NODE_ID[7:0]`, where node ID
   is the sender. Priority 0 is highest.
-- The DTI inverter and Elcon charger use their own formats (`src/dti.*`, `src/bms/elcon.*`).
+- The DTI inverter and Elcon charger use their own formats (`fw-f103/src/dti.*`, `fw-f103/src/bms/elcon.*`).
 
 ## Message definitions
 

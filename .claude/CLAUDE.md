@@ -1,8 +1,8 @@
 # Building
 
 To use the ARM compiler, "/opt/arm-gnu/bin" needs to be added to PATH. The firmware can then be built with
-"cmake --build build-release". Host unit tests are built with "cmake --build build-host" and run with
-"./build-host/tests".
+"cmake --build fw-f103/build-release". Host unit tests are built with "cmake --build fw-f103/build-host" and run with
+"./fw-f103/build-host/tests".
 
 Further project notes live in `rules/`.
 

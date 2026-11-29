@@ -6,35 +6,36 @@ growing.
 
 ## Layout
 
-- `src/` - firmware, one directory per board plus shared code (see below).
-- `system/` - CMSIS headers, startup code and linker script for the STM32F103C8.
-- `test/` - GTest unit tests for platform-independent code, built with the `host` preset.
+- `fw-f103/` - STM32F103 firmware. Self-contained CMake project (presets, build dirs, toolchain file).
+  - `src/` - firmware, one directory per board plus shared code (see below).
+  - `system/` - CMSIS headers, startup code and linker script for the STM32F103C8.
+  - `test/` - GTest unit tests for platform-independent code, built with the `host` preset.
 - `dashboard/` - telemetry dashboard (FastAPI backend, Vue frontend). See `dashboard.md`.
 - `kicad/` - one submodule per PCB. Separate repositories, pinned to match firmware versions.
 - `manual/` - Typst electronics manual. `docs/` - datasheets, CAN specs (`docs/can/inverter.dbc`), flowcharts.
-- `freertos/` - FreeRTOS kernel submodule.
+- `freertos/` - FreeRTOS kernel submodule, kept at the root to be shared by future firmware for other MCUs.
 - `scripts/` - one-off Python helpers (BOM merging, resistor selection, charge log viewing).
 
 ## Boards and executables
 
 Every board uses an STM32F103C8 (Cortex-M3) running FreeRTOS. Each CMake executable matches a board:
 
-| Executable    | Source          | Role |
-|---------------|-----------------|------|
-| `bms-master`  | `src/bms/`      | Accumulator BMS master. Polls segments over I2C, senses pack current, owns the BMS shutdown output, drives the Elcon charger over CAN, stores config in EEPROM. |
-| `bms-segment` | `src/bms/`      | One per accumulator segment. MAX14921 AFE for cell voltages, muxed thermistors, passive balancing. I2C slave to the master; no CAN. |
-| `precharge`   | `src/precharge/`| Precharge/AIR control state machine (`LedCheck`, `Precheck`, `Standby`, `Precharge`, `PrechargeHold`, `Active`). Also has a charge mode. |
-| `front`       | `src/front/`    | Front distribution. APPS (throttle map, calibration), dashboard TS/RTD buttons and LEDs, RTD horn, front shutdown samples, front LVS fuse sampling. |
-| `rear`        | `src/rear/`     | Rear distribution and overall car logic. Decides TS/RTD activation, commands the inverter, samples rear shutdown/fuses via an I2C GPIO expander, sends radio telemetry. |
-| `charger`     | `src/charger/`  | `kicad/charge-tester` bench board, not on the car. CC/CV setpoints commanded over CAN. |
+| Executable    | Source (in `fw-f103/`) | Role |
+|---------------|------------------------|------|
+| `bms-master`  | `src/bms/`             | Accumulator BMS master. Polls segments over I2C, senses pack current, owns the BMS shutdown output, drives the Elcon charger over CAN, stores config in EEPROM. |
+| `bms-segment` | `src/bms/`             | One per accumulator segment. MAX14921 AFE for cell voltages, muxed thermistors, passive balancing. I2C slave to the master; no CAN. |
+| `precharge`   | `src/precharge/`       | Precharge/AIR control state machine (`LedCheck`, `Precheck`, `Standby`, `Precharge`, `PrechargeHold`, `Active`). Also has a charge mode. |
+| `front`       | `src/front/`           | Front distribution. APPS (throttle map, calibration), dashboard TS/RTD buttons and LEDs, RTD horn, front shutdown samples, front LVS fuse sampling. |
+| `rear`        | `src/rear/`            | Rear distribution and overall car logic. Decides TS/RTD activation, commands the inverter, samples rear shutdown/fuses via an I2C GPIO expander, sends radio telemetry. |
+| `charger`     | `src/charger/`         | `kicad/charge-tester` bench board, not on the car. CC/CV setpoints commanded over CAN. |
 
 ## Car-level behaviour
 
-- Inverter is a DTI (HV-550), controlled by the rear over CAN (`src/dti.hh`).
+- Inverter is a DTI (HV-550), controlled by the rear over CAN (`fw-f103/src/dti.hh`).
 - Front sends `ts_activation_desired`/`rtd_activation_desired` from the dashboard buttons in its status message.
-- Rear computes `TsPreventionFlags` and `RtdPreventionFlags` (`src/rear/shutdown.hh`) from shutdown state, fuses, node
-  liveness, precharge state, inverter faults and BMS flags. With no TS prevention flags it sends the precharge a
-  heartbeat and allows inverter DC current; otherwise it zeroes inverter current.
+- Rear computes `TsPreventionFlags` and `RtdPreventionFlags` (`fw-f103/src/rear/shutdown.hh`) from shutdown state,
+  fuses, node liveness, precharge state, inverter faults and BMS flags. With no TS prevention flags it sends the
+  precharge a heartbeat and allows inverter DC current; otherwise it zeroes inverter current.
 - Precharge opens the AIRs if the rear heartbeat is missing for 250 ms.
 - BMS opens the shutdown circuit 200 ms after a (controlled) fault.
 - RTD latches once TS is active, APPS are calibrated, RTD is requested and the brake is pressed.
