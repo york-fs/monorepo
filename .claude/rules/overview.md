@@ -12,7 +12,7 @@ growing.
 - `dashboard/` - telemetry dashboard (FastAPI backend, Vue frontend). See `dashboard.md`.
 - `kicad/` - one submodule per PCB. Separate repositories, pinned to match firmware versions.
 - `manual/` - Typst electronics manual. `docs/` - datasheets, CAN specs (`docs/can/inverter.dbc`), flowcharts.
-- `freertos/`, `nanopb/`, `protodef/` - submodules.
+- `freertos/` - FreeRTOS kernel submodule.
 - `scripts/` - one-off Python helpers (BOM merging, resistor selection, charge log viewing).
 
 ## Boards and executables
@@ -27,9 +27,6 @@ Every board uses an STM32F103C8 (Cortex-M3) running FreeRTOS. Each CMake executa
 | `front`       | `src/front/`    | Front distribution. APPS (throttle map, calibration), dashboard TS/RTD buttons and LEDs, RTD horn, front shutdown samples, front LVS fuse sampling. |
 | `rear`        | `src/rear/`     | Rear distribution and overall car logic. Decides TS/RTD activation, commands the inverter, samples rear shutdown/fuses via an I2C GPIO expander, sends radio telemetry. |
 | `charger`     | `src/charger/`  | `kicad/charge-tester` bench board, not on the car. CC/CV setpoints commanded over CAN. |
-
-`src/logging_board.cc` is dead code: not built and uses a removed GPIO API. Ignore it. nanopb/protodef are only used by
-it.
 
 ## Car-level behaviour
 
