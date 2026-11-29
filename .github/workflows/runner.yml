@@ -6,7 +6,7 @@ concurrency:
   cancel-in-progress: true
 
 # In parallel, build and run the host tests, and check the formatting. If both succeed, build and upload the release
-# artifacts. Also build the LaTeX manual.
+# artifacts. Also build the Typst manual.
 jobs:
   build-test:
     name: Build Host Tests
@@ -26,8 +26,8 @@ jobs:
       preset: release
 
   manual:
-    name: Build LaTeX Manual
-    uses: ./.github/workflows/latex.yml
+    name: Build Typst Manual
+    uses: ./.github/workflows/typst.yml
     with:
       directory: manual
       name: manual

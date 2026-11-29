@@ -1,4 +1,4 @@
-name: LaTeX
+name: Typst
 on:
   workflow_call:
     inputs:
@@ -9,17 +9,17 @@ on:
         required: true
         type: string
 jobs:
-  latex:
-    name: Build LaTeX Document
+  typst:
+    name: Build Typst Document
     runs-on: ubuntu-latest
-    container: ghcr.io/york-fs/monorepo:latex
+    container: ghcr.io/york-fs/monorepo:typst
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run latexmk
+      - name: Compile
         working-directory: ${{ inputs.directory }}
-        run: latexmk -pdflua -silent ${{ inputs.name }}
+        run: typst compile ${{ inputs.name }}.typ
 
       - name: Upload PDF
         uses: actions/upload-artifact@v4

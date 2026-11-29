@@ -6,7 +6,7 @@ on:
     paths:
       - 'Dockerfile'
       - 'Dockerfile.kicad'
-      - 'Dockerfile.latex'
+      - 'Dockerfile.typst'
   workflow_dispatch:
 env:
   REGISTRY: ghcr.io
@@ -45,6 +45,6 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile.latex
+          file: Dockerfile.typst
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latex
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:typst
