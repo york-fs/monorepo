@@ -11,6 +11,7 @@ if(NOT ST_TRACE_PROGRAM)
 endif()
 
 set(STM_LD_SCRIPT "${CMAKE_SOURCE_DIR}/system/STM32F103C8TX_FLASH.ld")
+set(FREERTOS_DIR "${CMAKE_SOURCE_DIR}/../freertos")
 
 function(add_stm_executable target)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "CLOCK;FREERTOS" "SOURCES")
@@ -47,18 +48,18 @@ function(add_stm_executable target)
     if(DEFINED arg_FREERTOS)
         configure_file(${arg_FREERTOS} ${target}-include/FreeRTOSConfig.h)
         add_library(${target}-freertos OBJECT
-            ${CMAKE_SOURCE_DIR}/freertos/croutine.c
-            ${CMAKE_SOURCE_DIR}/freertos/event_groups.c
-            ${CMAKE_SOURCE_DIR}/freertos/list.c
-            ${CMAKE_SOURCE_DIR}/freertos/queue.c
-            ${CMAKE_SOURCE_DIR}/freertos/stream_buffer.c
-            ${CMAKE_SOURCE_DIR}/freertos/tasks.c
-            ${CMAKE_SOURCE_DIR}/freertos/timers.c
-            ${CMAKE_SOURCE_DIR}/freertos/portable/GCC/ARM_CM3/port.c)
+            ${FREERTOS_DIR}/croutine.c
+            ${FREERTOS_DIR}/event_groups.c
+            ${FREERTOS_DIR}/list.c
+            ${FREERTOS_DIR}/queue.c
+            ${FREERTOS_DIR}/stream_buffer.c
+            ${FREERTOS_DIR}/tasks.c
+            ${FREERTOS_DIR}/timers.c
+            ${FREERTOS_DIR}/portable/GCC/ARM_CM3/port.c)
         target_compile_options(${target}-freertos PRIVATE -w)
         target_include_directories(${target}-freertos PUBLIC
-            ${CMAKE_SOURCE_DIR}/freertos/include
-            ${CMAKE_SOURCE_DIR}/freertos/portable/GCC/ARM_CM3
+            ${FREERTOS_DIR}/include
+            ${FREERTOS_DIR}/portable/GCC/ARM_CM3
             ${CMAKE_CURRENT_BINARY_DIR}/${target}-include)
         target_link_libraries(${target} PRIVATE ${target}-freertos)
         target_sources(${target} PRIVATE src/freertos.cc)
