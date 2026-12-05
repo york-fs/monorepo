@@ -27,7 +27,7 @@ jobs:
       - name: Copy symbol table
         run: |
           kicad-cli sch erc --output /dev/null "${PROJECT_NAME}.kicad_sch"
-          cp /usr/share/kicad/template/sym-lib-table ~/.config/kicad/9.0/
+          cp /usr/share/kicad/template/sym-lib-table ~/.config/kicad/10.0/
 
       - name: Run schematic ERC check
         shell: bash
