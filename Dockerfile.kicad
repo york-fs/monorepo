@@ -5,7 +5,7 @@ FROM ghcr.io/york-fs/monorepo:master
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive \
     apt-get install -y software-properties-common \
- && apt-add-repository --yes ppa:kicad/kicad-9.0-releases \
+ && apt-add-repository --yes ppa:kicad/kicad-10.0-releases \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive \
     apt-get install -y \
