@@ -4,7 +4,7 @@
  *   J1,<crc32 of json, 8 hex digits>,<json>\n
  *
  * CRC-32 is the standard (zlib/IEEE) one. The JSON is compact; the browser
- * expands it (esp32/web/src/telemetry/wire.ts). Quality codes: 0 missing,
+ * expands it (fw-esp32s3/web/src/telemetry/wire.ts). Quality codes: 0 missing,
  * 1 stale, 2 fresh. Ages in ms, -1 when never received. Absent readings
  * (BMS sentinels, or nothing received yet) are null.
  *

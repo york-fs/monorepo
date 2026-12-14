@@ -16,13 +16,8 @@ USB and an expendable FAT32 card. Replay never touches the CAN bus.
 
 ## Flash
 
-    cmake --preset release && cmake --build --preset release      # in fw-u5g9/
-    STM32_Programmer_CLI -c port=SWD mode=UR -d build-release/charger-monitor.elf -v -hardRst
-
-    npm --prefix web ci && npm --prefix web run build             # in fw-esp32s3/
-    python3 embed_web.py && idf.py build flash
-
-Do not reset during an open recording unless that is the test.
+See [flashing.md](flashing.md). Do not reset during an open recording unless
+that is the test.
 
 ## Regression run
 

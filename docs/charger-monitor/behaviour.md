@@ -2,7 +2,7 @@
 
 Product decisions for the charger cart monitor (`fw-u5g9`, `fw-esp32s3`).
 The data formats are in [log-format.md](log-format.md) and
-[link-protocol.md](link-protocol.md).
+[link-protocol.md](link-protocol.md); flashing in [flashing.md](flashing.md).
 
 ## Scope
 

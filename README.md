@@ -31,7 +31,8 @@ a specific tag which matches the firmware and documentation versions.
 ### Flashing with stlink
 
 If [stlink](https://github.com/texane/stlink) is installed, flash targets will be available for each executable. For
-example, `flash-apps`.
+example, `flash-apps`. `fw-u5g9` has the same targets through STM32CubeProgrammer, e.g. `flash-charger-monitor`; see
+[`docs/charger-monitor/flashing.md`](docs/charger-monitor/flashing.md), which also covers the ESP32-S3.
 
 ## Building the unit tests
 

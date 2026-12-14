@@ -19,6 +19,9 @@ flash, so build it first:
     npm --prefix web ci
     npm --prefix web run build
     python3 embed_web.py
-    idf.py build flash
+    idf.py build
+    idf.py -p PORT flash
 
-`npm --prefix web run dev` serves the app on the PC with mock data.
+`npm --prefix web run dev` serves the app on the PC with mock data. See
+[flashing](../docs/charger-monitor/flashing.md) for ports, a blank chip and
+the checks after flashing.
