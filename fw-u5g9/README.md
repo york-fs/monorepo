@@ -5,7 +5,8 @@ The charger monitor runs a cooperative main loop. The board entry point is
 owns the model, FatFs, LVGL and the protocol. The USART1 and FDCAN1
 interrupts exchange data through bounded rings. A dashboard can provide its
 own `app_main()`, board functions and IRQ handlers and link FreeRTOS there.
-There is no dashboard executable yet.
+There is no dashboard executable yet. Behaviour, data formats and the bench
+procedure are in [docs/charger-monitor](../docs/charger-monitor/).
 
 ## Build and test
 
@@ -62,7 +63,7 @@ The host tests run the real product code against fakes of the hardware:
   - Q1 LIST paging and READ transfers;
   - a card swapped while idle: `E1,IO` and a remount, not an empty list.
 Physical CAN reception and ACK behaviour require an instrumented bus test.
-[PC replay](../scripts/replay_sim.py) exercises the UART and application.
+[PC replay](../scripts/charger-monitor/replay_sim.py) exercises the UART and application.
 
 ## Hardware record
 
