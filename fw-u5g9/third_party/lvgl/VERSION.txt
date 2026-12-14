@@ -1,0 +1,1 @@
+LVGL v9.2.2 (7f07a129), copied from https://github.com/lvgl/lvgl src/ only.
