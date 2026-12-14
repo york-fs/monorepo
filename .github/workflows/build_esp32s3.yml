@@ -18,9 +18,17 @@ jobs:
         with:
           node-version: 24
 
-      - name: Build and embed the web app
+      - name: Test the STM32 snapshot decoder
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Imain -I../shared/charger-monitor \
+            test/history.c main/history_sample.c ../shared/charger-monitor/cm_model.c \
+            ../shared/charger-monitor/cm_wire.c -o /tmp/cm-history-test
+          /tmp/cm-history-test
+
+      - name: Test, build and embed the web app
         run: |
           npm --prefix web ci
+          npm --prefix web test
           npm --prefix web run build
           python3 embed_web.py
 

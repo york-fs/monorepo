@@ -145,7 +145,7 @@ class Sim:
         elif self.a.precharge == "fault":
             pv, tv, flags, relays, state = 140, 288, 1 << 12, 0b0001, 1  # Slow deviation, back to Precheck
         else:
-            pv, tv, flags, relays, state = 0, 0, 1 << 6, 0b0001, 2  # discharge closed, Standby, WaitingActivation
+            pv, tv, flags, relays, state = 0, 0, 1 << 6, 0b0000, 2  # Standby, WaitingActivation
         return line(ext_id(1, 0x200, PRECHARGE), struct.pack(">HHHBB", pv, tv, flags, relays, state))
 
 

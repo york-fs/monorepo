@@ -6,6 +6,7 @@ import type { Rx, Snapshot } from '@/telemetry/model'
 import {
     ELCON_FAULT_MASK,
     ELCON_FLAGS,
+    CART_PRE_FLAGS,
     PRECHARGE_FAULT_MASK,
     PRECHARGE_FLAGS,
     fmtAge,
@@ -102,7 +103,7 @@ export function devices(s: Snapshot): DeviceStatus[] {
     const pre: DeviceStatus = { name: 'Precharge', ...link(p), faults: [], notes: [] }
     if (pre.link === 'online') {
         pre.faults = flagNames(p.flags & PRECHARGE_FAULT_MASK, PRECHARGE_FLAGS)
-        pre.notes = flagNames(p.flags & ~PRECHARGE_FAULT_MASK, PRECHARGE_FLAGS)
+        pre.notes = flagNames(p.flags & CART_PRE_FLAGS & ~PRECHARGE_FAULT_MASK, PRECHARGE_FLAGS)
     }
 
     const c = s.charger

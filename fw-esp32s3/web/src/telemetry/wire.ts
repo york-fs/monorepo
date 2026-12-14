@@ -43,8 +43,11 @@ export function decodeSnapshot(text: string, onHistory?: (sample: string) => voi
     } catch {
         return null
     }
-    if (w.v !== 1) return null
-    if (typeof w.hist === 'string') onHistory?.(w.hist)
+    if (!w || w.v !== 1 || !Number.isFinite(w.t) || !['can', 'replay'].includes(w.src) ||
+        ![w.can, w.rec, w.st, w.cur, w.sum, w.chg, w.pre].every(Array.isArray) ||
+        !Array.isArray(w.seg) || w.seg.length < 5 || w.seg.some(g => !Array.isArray(g) ||
+            ![g[5], g[6], g[7], g[8]].every(Array.isArray))) return null
+    if (typeof w.hist === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(w.hist)) onHistory?.(w.hist)
     const segments: SegmentSnapshot[] = w.seg.map(([q, age, flags, degraded, balance, volt, temp, cellMv, thermC]) => ({
         summary: rx(q, age),
         flags,
@@ -98,7 +101,7 @@ export function ageSnapshot(s: Snapshot, extraMs: number, linkLost = extraMs > L
     const age = (r: Rx, timeout: number): Rx => {
         if (r.ageMs === null) return r
         const ageMs = r.ageMs + extraMs
-        return { q: ageMs > timeout ? 'stale' : r.q, ageMs }
+        return { q: r.q !== 'missing' && (linkLost || ageMs > timeout) ? 'stale' : r.q, ageMs }
     }
     const FAST = 250, SEGMENT = 1500, CHARGE = 3000, ELCON = 3000
     return {

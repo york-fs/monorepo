@@ -1,5 +1,4 @@
-/* Same palette and words as the LCD (stm32/App/ui_overview.c). Light only
-   until Finn decides on dark mode. */
+/* Light by default, with a locally saved dark theme. */
 /* Latin subset only: the whole app is served from the ESP32's flash. */
 @font-face {
     font-family: 'Inter Variable';
@@ -72,4 +71,29 @@ body {
 
 .stale {
     color: var(--ink-stale);
+}
+
+:root[data-theme=dark] {
+    color-scheme: dark;
+    --surface-page: #0d131c;
+    --surface-tile: #161f2b;
+    --surface-unknown: #283649;
+    --ink-primary: #ecf2fb;
+    --ink-secondary: #cad6e6;
+    --ink-muted: #a1b2c7;
+    --ink-stale: #93a1b4;
+    --border: #344356;
+    --blue: #87bcff;
+    --green: #78d7ac;
+    --red: #ff818a;
+    --amber: #ffc474;
+    --matrix-bg: #222f3f;
+}
+[data-theme=dark] #app :is(.banner.fault,.faults,.relay.closed,.chip,.open,.primary) { color: #101722; }
+[data-theme=dark] #app :is(td,th) { border-color: var(--border); }
+[data-theme=dark] #app button:enabled:hover { background-color: #30415a; color: var(--ink-primary); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 650px) {
+    .card { padding: 10px; }
+    .card-head { flex-wrap: wrap; gap: 5px; }
 }

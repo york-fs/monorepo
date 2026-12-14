@@ -33,7 +33,8 @@ The STM32 stays the only SD reader/writer.
 
 - **Names:** only `S####.CSV` and `S####.CAN` in `CMLOG/` are accepted.
 - **Open session:** the file being recorded can't be downloaded until it closes. The plan defers live downloads of an open log.
-- **Checks:** the ESP32 checks the offset, length and CRC of every chunk before passing it on.
+- **Checks:** the ESP32 checks the filename, offset, length and CRC of every chunk before passing it on.
+- **Read ahead:** after a full 3072-byte first block the ESP32 sends two adjacent Q1 reads together. Two base64 replies fit the STM32's 16 KiB transmit queue with room for a snapshot. The ESP32 consumes both replies before releasing the link, then falls back to individual requests on short blocks or damage. A separate worker handles listing so timeouts do not stall WebSocket broadcasts.
 
 ## Snapshot JSON (v1)
 Defined in `shared/charger-monitor/cm_wire.h` and decoded in `fw-esp32s3/web/src/telemetry/wire.ts`.
@@ -54,8 +55,8 @@ About 1.7 KB, CRC-32 (zlib/IEEE) over the JSON text.
 | Path | |
 |---|---|
 | `/` and app routes | The web app, gzipped in flash (`fw-esp32s3/embed_web.py` -> `fw-esp32s3/main/web_assets.c`). |
-| `/ws` | WebSocket. Pushes every valid snapshot. Accepts `T,<unix ms>` from the browser. |
-| `/api/info` | `{"fw","snapshots_ok","snapshots_bad","last_snapshot_age_ms","history_capacity","psram_free_bytes"}` |
+| `/ws` | WebSocket. Pushes every valid snapshot. Accepts `T,<unix ms>` from the browser. Echoes a text `P` heartbeat locally without sending it to the STM32. |
+| `/api/info` | `{"fw","monitor_version","snapshots_ok","snapshots_bad","last_snapshot_age_ms","history_capacity","detail_capacity","psram_free_bytes","heap_free_bytes","uptime_ms","uart_errors","uart_overflows","long_lines"}` |
 | `/api/sessions` | `{"files":[{"name","size","date","open"}],"error"?}`, streamed one STM32 page at a time. With `error` the list may be partial: `nocard`, `busy` (a download held the link for 3 s), `timeout` or `error`. |
 | `/api/history` | CMH1 binary pages from the ESP32 rolling buffer. See below. |
 | `/api/sessions/S0001.CSV` | The file as an attachment, streamed chunk by chunk from a worker task, so the web server and live feed keep running. One download at a time. |
@@ -92,12 +93,40 @@ second (pass as the next `since`), row count, more-pages flag, record size
 | 20-22 | int8 coolest cell sensor, hottest cell sensor, hottest balancer in C |
 | 23-26 | uint8 quality for voltage, current, cell temperatures and balancer temperatures (0 missing, 1 stale, 2 fresh) |
 | 27-29 | uint8 fresh cell sensor count (of 70), fresh balancer count (of 20), replay flag |
-| 30-31 | Reserved |
+| 30 | uint16 OR of flags from fresh segment summaries |
 | 32 | uint32 sequence starting at 1, advancing once per stored uptime second |
-| 36-63 | Reserved |
+| 36, 38, 40 | uint16 charger output in tenths of V and A, then tractive voltage in V |
+| 42, 44, 46 | uint16 BMS flags, precharge flags, session number |
+| 48–57 | five uint16 balancing masks in A–E order, 0xffff if the summary is unavailable |
+| 58 | uint8 phase (0 unknown, 1 CC, 2 CV, 3 Complete) |
+| 59–63 | uint8 charger quality, precharge quality, charger flags, BMS status quality, recording state |
 
 Only quality 2 contributes plot points. Temperature extrema use fresh,
 present channels from fitted segments A-E. The WebSocket JSON includes an
 additive `hist` field containing the same 64 bytes in base64. Both 2 Hz
 snapshots in a sampled second carry the same record. The STM32 UART J1 format
 is unchanged. The browser merges WebSocket and HTTP by generation and second.
+
+
+## Individual channels (CMD1)
+
+The optional second PSRAM ring holds 7,200 records of 210 bytes (1,512,000 bytes).
+It uses the same first snapshot per second and generation as CMH1. The overview
+still works if detail allocation fails. Check `detail_capacity` in `/api/info`.
+The monitor version field stays empty until a U5 boot banner is observed.
+UART counters are ESP32 receive-side events since boot.
+
+`GET /api/history?channel=N&g=G` returns one channel, with optional exclusive
+`since` in uptime seconds. Channels 0–69 select A–E, C0–C13. Channels 70–139
+select A–E, BMS thermistor channels T4–T17 in order. T numbers identify
+channels only. Neither physical position nor association to a particular cell
+is implied.
+
+The binary response begins with four little-endian uint32 words (ASCII
+`CMD1`, generation, channel, count). Each 12-byte row holds uptime ms (uint32),
+reading (int32, mV or °C, absent 65535 or −128 respectively), balance
+(uint8, 0 off, 1 on, 2 unknown, ignored for temperatures), replay (uint8) and
+recording number (uint16, 0 outside recordings). Missing and stale readings
+are absent. Observed balancing time sums intervals between adjacent seconds
+only when both summaries are fresh and report balancing. Intervals crossing
+a gap, a state change, a source change or a recording boundary are excluded.

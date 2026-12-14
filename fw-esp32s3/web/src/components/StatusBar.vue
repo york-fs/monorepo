@@ -80,15 +80,15 @@ const can = computed(() => {
     border-bottom: 1px solid var(--border);
 }
 .field {
-    padding: 10px 20px;
+    padding: 6px 20px;
 }
 .caption {
     color: var(--ink-muted);
-    font-size: 14px;
+    font-size: 12px;
 }
 .value {
-    font-size: 20px;
-    font-weight: 500;
+    font-size: 16px;
+    font-weight: 600;
     margin-top: 2px;
 }
 .amber {

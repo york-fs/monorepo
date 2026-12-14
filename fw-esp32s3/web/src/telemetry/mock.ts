@@ -1,7 +1,6 @@
 /**
  * Mock telemetry for the visual mockup: the four review states (live, fault,
  * partial, stale) with the same invented values as scripts/charger-monitor/replay_sim.py.
- * Replaced by the ESP32 live feed in Stage 4.
  */
 import { ref, shallowRef } from 'vue'
 import type { Rx, SegmentSnapshot, Snapshot } from './model'
@@ -92,7 +91,7 @@ export function useMockTelemetry() {
     }
 
     rebuild()
-    setInterval(() => {
+    const timer = setInterval(() => {
         t += 1
         rebuild()
     }, 1000)
@@ -103,5 +102,5 @@ export function useMockTelemetry() {
             if (i < 280 || i > 320) append(snapshot(i, scenario.value))
         }
     }
-    return { scenario, setScenario, snap, seedGraphs }
+    return { scenario, setScenario, snap, seedGraphs, stop: () => clearInterval(timer) }
 }

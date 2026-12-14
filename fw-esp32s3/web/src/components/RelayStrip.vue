@@ -4,7 +4,7 @@ import QualityTag from './QualityTag.vue'
 import { PRECHARGE_STATES, RELAYS } from '@/domain/names'
 import type { Snapshot } from '@/telemetry/model'
 
-// Precharge board: state, the four relays (filled = CLOSED, outline = open,
+// Precharge board: state, the three relays (filled = CLOSED, outline = open,
 // grey when stale) and tractive voltage. Same order as the LCD. Its flags
 // are listed in the Devices card.
 const props = defineProps<{ snap: Snapshot }>()

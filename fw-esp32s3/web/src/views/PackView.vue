@@ -153,6 +153,7 @@ const cellRange = computed(() => {
 <style scoped>
 .page {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     padding: 16px 20px 32px;
     max-width: 1400px;
@@ -228,5 +229,9 @@ tr.sep td {
 }
 .chip.deg {
     background: var(--amber);
+}
+@media (max-width: 640px) {
+    .page { padding: 8px; gap: 8px; }
+    .tables { overflow-x: auto; }
 }
 </style>

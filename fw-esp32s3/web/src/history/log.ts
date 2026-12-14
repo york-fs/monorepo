@@ -38,7 +38,7 @@ export interface Point {
 }
 
 /** A row more than this after the previous one means the recording paused. */
-const GAP_MS = 2500
+export const GAP_MS = 2500
 
 const Q: Quality[] = ['missing', 'stale', 'fresh']
 
@@ -47,19 +47,17 @@ export function parseLog(name: string, text: string): SessionLog {
     const events: LogEvent[] = []
     let closed: SessionLog['closed'] = null
     let columns: string[] = []
-    const rows: string[][] = []
+    const rows: string[] = []
 
     for (const line of text.split('\n')) {
         const l = line.replace(/\r$/, '')
         if (!l) continue
+        if (l.startsWith('S,')) { rows.push(l); continue }
         const f = l.split(',')
         switch (f[0]) {
             case 'H':
                 if (f[1] === 'columns') columns = f.slice(2)
                 else header.set(f[1] ?? '', f.slice(2).join(','))
-                break
-            case 'S':
-                rows.push(f)
                 break
             case 'E':
                 events.push({ t: Number(f[1]), type: f[2] ?? '', fields: f.slice(3) })
@@ -77,19 +75,29 @@ export function parseLog(name: string, text: string): SessionLog {
     const cols = new Map<string, Float64Array>()
     const digits = new Map<string, string[]>()
     // columns[0] is "S" (the record type), columns[1] is "t_ms".
-    columns.forEach((c, i) => {
-        if (i < 2) return
-        if (c.endsWith('_vq') || c.endsWith('_tq')) digits.set(c, rows.map((r) => r[i] ?? ''))
-        else {
-            const a = new Float64Array(n)
-            for (let k = 0; k < n; k++) {
-                const v = rows[k]?.[i]
-                a[k] = v === undefined || v === '' ? NaN : Number(v)
-            }
-            cols.set(c, a)
+    // Keep one tokenised row in memory, even for multi-hour files.
+    const destinations = columns.map((c, i) => {
+        if (i < 2) return null
+        if (c.endsWith('_vq') || c.endsWith('_tq')) {
+            const values = new Array<string>(n)
+            digits.set(c, values)
+            return values
         }
+        const values = new Float64Array(n)
+        cols.set(c, values)
+        return values
     })
-    for (let k = 0; k < n; k++) t[k] = Number(rows[k]?.[1])
+    for (let k = 0; k < n; k++) {
+        const fields = rows[k]!.split(',')
+        t[k] = Number(fields[1])
+        if (!Number.isFinite(t[k]) || t[k]! < 0 || (k && t[k]! < t[k - 1]!)) throw Error('Invalid sample time')
+        for (let i = 2; i < destinations.length; i++) {
+            const dest = destinations[i]!
+            const value = fields[i] ?? ''
+            if (Array.isArray(dest)) dest[k] = value
+            else dest[k] = value === '' ? NaN : Number(value)
+        }
+    }
 
     const rtcValid = header.get('rtc_valid') === '1'
     const parseUtc = (s: string | undefined) => {
@@ -130,6 +138,9 @@ export interface LogSeries {
     maxV: Point[]
     minV: Point[]
     spreadMv: Point[]
+    chargerA: Point[]
+    chargerV: Point[]
+    tractive: Point[]
     hvPos: Point[]
     hvNeg: Point[]
     hotCell: Point[]
@@ -138,6 +149,10 @@ export interface LogSeries {
 }
 
 export function buildSeries(log: SessionLog): LogSeries {
+    const measured = (quality: string, key: string, divisor: number) => {
+        const q = col(log, quality), values = col(log, key)
+        return series(log, k => q[k] === 2 ? values[k]! / divisor : null)
+    }
     const sumQ = col(log, 'sum_q')
     const minMv = col(log, 'min_cell_mv')
     const maxMv = col(log, 'max_cell_mv')
@@ -171,6 +186,9 @@ export function buildSeries(log: SessionLog): LogSeries {
         maxV: series(log, (k) => (fresh(sumQ, k) ? (maxMv[k] ?? NaN) / 1000 : null)),
         minV: series(log, (k) => (fresh(sumQ, k) ? (minMv[k] ?? NaN) / 1000 : null)),
         spreadMv: series(log, (k) => (fresh(sumQ, k) ? (maxMv[k] ?? NaN) - (minMv[k] ?? NaN) : null)),
+        chargerA: measured('elc_q', 'elc_out_ma', 1000),
+        chargerV: measured('elc_q', 'elc_out_mv', 1000),
+        tractive: measured('pre_q', 'ts_v', 1),
         hvPos: series(log, (k) => (fresh(curQ, k) ? (pos[k] ?? NaN) / 1000 : null)),
         hvNeg: series(log, (k) => (fresh(curQ, k) ? (neg[k] ?? NaN) / 1000 : null)),
         hotCell: series(log, (k) => tempStat(k, PACK.balancerTherms, cellTo, Math.max)),
@@ -382,7 +400,8 @@ export function faultBits(e: LogEvent): number | null {
 
 /** Events worth a marker and a jump button. Whether a fault event is new or
  *  a clear is decided against the previous bits (see HistoryView). */
-export function markerKind(e: LogEvent): 'mark' | 'fault' | 'clear' | 'charge' | null {
+export function markerKind(e: LogEvent): 'mark' | 'fault' | 'clear' | 'charge' | 'balance' | null {
+    if (e.type === 'BALANCE') return 'balance'
     if (e.type === 'MARK') return 'mark'
     if (e.type === 'CHARGE_STATE') return 'charge'
     const bits = faultBits(e)

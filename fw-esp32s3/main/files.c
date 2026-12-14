@@ -18,6 +18,7 @@
 static MessageBufferHandle_t s_replies; /* variable-length LIST and READ replies */
 static char response[CM_FILE_REPLY_SIZE]; /* only used while holding s_txn */
 static SemaphoreHandle_t s_txn;   /* one request/reply exchange with the STM32 at a time */
+static QueueHandle_t s_lists;
 static QueueHandle_t s_downloads; /* async requests for the worker */
 
 void files_on_reply(const char *line, size_t len)
@@ -105,9 +106,9 @@ static page_result_t list_page(unsigned long start, bool legacy, char *json, siz
     return PAGE_RETRY; /* timeout */
 }
 
-esp_err_t files_list_handler(httpd_req_t *req)
+static esp_err_t send_list(httpd_req_t *req)
 {
-    static char json[PAGE_JSON]; /* only touched by the HTTP server task */
+    static char json[PAGE_JSON]; /* single list worker */
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
@@ -159,62 +160,87 @@ esp_err_t files_list_handler(httpd_req_t *req)
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
-/* ---- download (worker task) --------------------------------------------- */
-/* One chunk: returns its length (0 = end of file), or -1 on failure with *busy
- * set if the file is still being recorded. */
-static int fetch_chunk(const char *name, unsigned long offset, uint8_t *out, bool *busy)
+/* Slow SD operations must not hold up WebSocket broadcasts. */
+static void list_worker(void *arg)
 {
-    char q[48];
-    snprintf(q, sizeof q, "Q1,READ,%s,%lu,%u\n", name, offset, CM_FILE_MAX_BYTES);
-    for (int t = 0; t < TRIES; t++) {
-        request(q);
-        if (!xMessageBufferReceive(s_replies, response, sizeof response, REPLY_WAIT))
-            continue; /* timeout: ask again */
-        if (strncmp(response, "E1,BUSY", 7) == 0) {
-            *busy = true;
-            return -1;
-        }
-        if (strncmp(response, "E1,", 3) == 0)
-            return -1;
-        char rname[16];
-        unsigned long roff, len, crc;
-        int pos = 0;
-        if (sscanf(response, "D1,%12[^,],%lu,%lu,%8lx,%n", rname, &roff, &len, &crc, &pos) != 4 || !pos ||
-            strcmp(rname, name) != 0 || roff != offset || len > CM_FILE_MAX_BYTES)
-            continue; /* not the reply we asked for: retry */
-        size_t got = 0;
-        const char *b64 = response + pos;
-        if (mbedtls_base64_decode(out, CM_FILE_MAX_BYTES, &got, (const unsigned char *)b64, strlen(b64)) != 0 ||
-            got != len || link_crc32(out, got) != crc)
-            continue; /* damaged on the wire: retry */
-        return (int)got;
+    httpd_req_t *req;
+    for (;;) {
+        if (!xQueueReceive(s_lists, &req, portMAX_DELAY)) continue;
+        if (send_list(req) != ESP_OK)
+            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+        httpd_req_async_handler_complete(req);
     }
-    return -1;
 }
 
-/* fetch_chunk() holding the link only for this one chunk, so a listing (or
- * another request) can be served between chunks of a long download. The
- * STM32 keeps the file open between chunks and lists with its own handle. */
-static int fetch_chunk_locked(const char *name, unsigned long offset, uint8_t *out, bool *busy)
+esp_err_t files_list_handler(httpd_req_t *req)
 {
+    httpd_req_t *copy;
+    if (httpd_req_async_handler_begin(req, &copy) != ESP_OK)
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "busy");
+    if (!xQueueSend(s_lists, &copy, 0)) {
+        httpd_resp_send_err(copy, HTTPD_500_INTERNAL_SERVER_ERROR, "busy");
+        httpd_req_async_handler_complete(copy);
+    }
+    return ESP_OK;
+}
+
+static int read_reply(const char *name, unsigned long offset, uint8_t *out, bool *busy)
+{
+    if (!xMessageBufferReceive(s_replies, response, sizeof response, REPLY_WAIT)) return -1;
+    if (strncmp(response, "E1,BUSY", 7) == 0) *busy = true;
+    char rname[16];
+    unsigned long roff, len, crc;
+    int pos = 0;
+    if (sscanf(response, "D1,%12[^,],%lu,%lu,%8lx,%n", rname, &roff, &len, &crc, &pos) != 4 || !pos ||
+        strcmp(rname, name) != 0 || roff != offset || len > CM_FILE_MAX_BYTES)
+        return -1;
+    size_t got = 0;
+    const char *b64 = response + pos;
+    if (mbedtls_base64_decode(out, CM_FILE_MAX_BYTES, &got, (const unsigned char *)b64, strlen(b64)) != 0 ||
+        got != len || link_crc32(out, got) != crc) return -1;
+    return (int)got;
+}
+
+/* After a full-size first block, queue two reads together. The U5 can read
+ * the second while the first drains over UART. Two replies fit the 16 KiB
+ * TX ring with space for telemetry. Drain both even on a short read/error.
+ * Retry one block at a time on an older peer or a damaged exchange. */
+static int fetch_chunk_locked(const char *name, unsigned long offset, uint8_t *out, bool *busy, bool *pair)
+{
+    char q[96];
+    int n = -1;
     xSemaphoreTake(s_txn, portMAX_DELAY);
-    const int n = fetch_chunk(name, offset, out, busy);
+    for (int t = 0; t < TRIES && !*busy; ++t) {
+        int used = snprintf(q, sizeof q, "Q1,READ,%s,%lu,%u\n", name, offset, CM_FILE_MAX_BYTES);
+        if (*pair)
+            snprintf(q + used, sizeof q - used, "Q1,READ,%s,%lu,%u\n", name, offset + CM_FILE_MAX_BYTES, CM_FILE_MAX_BYTES);
+        request(q);
+        n = read_reply(name, offset, out, busy);
+        if (*pair) {
+            int next = read_reply(name, offset + CM_FILE_MAX_BYTES, out + CM_FILE_MAX_BYTES, busy);
+            if (n == CM_FILE_MAX_BYTES && next >= 0) {
+                n += next;
+                *pair = next == CM_FILE_MAX_BYTES;
+            } else *pair = false;
+        } else if (offset == 0 && n == CM_FILE_MAX_BYTES) *pair = true;
+        if (n >= 0) break;
+    }
     xSemaphoreGive(s_txn);
-    return n;
+    return *busy ? -1 : n;
 }
 
 static void download_worker(void *arg)
 {
     (void)arg;
-    static uint8_t chunk[CM_FILE_MAX_BYTES];
+    static uint8_t chunk[2 * CM_FILE_MAX_BYTES];
     httpd_req_t *req;
     for (;;) {
         if (xQueueReceive(s_downloads, &req, portMAX_DELAY) != pdTRUE)
             continue;
         const char *name = strrchr(req->uri, '/') + 1;
-        bool busy = false, ok = true;
+        bool busy = false, ok = true, pair = false;
         unsigned long offset = 0;
-        int n = fetch_chunk_locked(name, 0, chunk, &busy);
+        int n = fetch_chunk_locked(name, 0, chunk, &busy, &pair);
         if (n < 0) {
             httpd_resp_send_err(req, busy ? HTTPD_400_BAD_REQUEST : HTTPD_404_NOT_FOUND,
                                 busy ? "Session still recording: download it once it closes" : "Could not read file");
@@ -229,7 +255,7 @@ static void download_worker(void *arg)
                     break;
                 }
                 offset += (unsigned long)n;
-                n = fetch_chunk_locked(name, offset, chunk, &busy);
+                n = fetch_chunk_locked(name, offset, chunk, &busy, &pair);
             }
             if (ok && n == 0)
                 httpd_resp_send_chunk(req, NULL, 0); /* complete */
@@ -259,6 +285,8 @@ void files_start(void)
 {
     s_replies = xMessageBufferCreate(2 * CM_FILE_REPLY_SIZE + 32);
     s_txn = xSemaphoreCreateMutex();
+    s_lists = xQueueCreate(2, sizeof(httpd_req_t *));
+    ESP_ERROR_CHECK(s_lists && xTaskCreate(list_worker, "files", 5120, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     s_downloads = xQueueCreate(1, sizeof(httpd_req_t *));
     /* Lower priority than the link task: recording and live data come first. */
     xTaskCreate(download_worker, "download", 6144, NULL, 5, NULL);

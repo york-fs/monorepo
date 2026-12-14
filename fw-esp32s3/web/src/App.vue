@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import Diagnostics from '@/views/Diagnostics.vue'
+import StatusBar from '@/components/StatusBar.vue'
+import { dark } from '@/theme'
 import LiveView from '@/views/LiveView.vue'
 import PackView from '@/views/PackView.vue'
 import SessionsView from '@/views/SessionsView.vue'
@@ -9,7 +12,8 @@ import { useRollingHistory } from '@/history/rolling'
 import { chartSample } from '@/history/chartSample'
 import { parseLog, type SessionLog } from '@/history/log'
 import { useLiveTelemetry } from '@/telemetry/live'
-import { useMockTelemetry, type Scenario } from '@/telemetry/mock'
+import { useDemo } from '@/telemetry/demo'
+import type { Scenario } from '@/telemetry/mock'
 import type { Snapshot } from '@/telemetry/model'
 import { decodeSnapshot } from '@/telemetry/wire'
 
@@ -18,15 +22,32 @@ import { decodeSnapshot } from '@/telemetry/wire'
 const params = new URLSearchParams(location.search)
 const useMock = params.has('mock') || params.has('state') || import.meta.env.DEV
 
-type Tab = 'live' | 'graphs' | 'pack' | 'sessions'
+type Tab = 'live' | 'graphs' | 'pack' | 'sessions' | 'diagnostics'
 // The tab follows the URL hash (#pack), so pages can be bookmarked.
-const fromHash = (): Tab => (['live', 'graphs', 'pack', 'sessions'].includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : 'live')
+const fromHash = (): Tab => (['live', 'graphs', 'pack', 'sessions', 'diagnostics'].includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : 'live')
 const tab = ref<Tab>(fromHash())
 watch(tab, (t) => window.history.replaceState(null, '', `${location.search}#${t}`))
 window.addEventListener('hashchange', () => (tab.value = fromHash()))
+const focus = ref(false)
+async function chargingMode() {
+    focus.value = !focus.value
+    if (focus.value) {
+        window.scrollTo(0, 0)
+        if (document.fullscreenEnabled && !document.fullscreenElement)
+            await document.documentElement.requestFullscreen().catch(() => {})
+    } else if (document.fullscreenElement === document.documentElement) await document.exitFullscreen()
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) focus.value = false })
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && focus.value && !document.querySelector('dialog[open]')) void chargingMode() })
+watch(tab, t => { if (t !== 'live' && focus.value) void chargingMode() })
 const segment = ref(0) // preserve Pack selection across tab changes
+function openSegment(index: number) {
+    segment.value = index
+    tab.value = 'pack'
+    window.scrollTo(0, 0)
+}
 const scenarios: { id: Scenario; label: string }[] = [
-    { id: 'live', label: 'Live' },
+    { id: 'live', label: 'Normal' },
     { id: 'fault', label: 'Fault' },
     { id: 'partial', label: 'Partial' },
     { id: 'stale', label: 'Stale' },
@@ -49,18 +70,22 @@ if (snapshotUrl)
         })
         .catch((e: Error) => (snapshotError.value = `Could not load ${snapshotUrl}: ${e.message}`))
 
-const mock = useMock && !snapshotUrl ? useMockTelemetry() : null
-const rolling = useRollingHistory(!mock && !snapshotUrl)
-const live = useMock || snapshotUrl ? null : useLiveTelemetry(rolling)
-// Pick the requested scenario first, so the seeded history and the first live
-// sample both come from it.
+const hardware = useRollingHistory(!import.meta.env.DEV && !snapshotUrl)
+const live = hardware.remote ? useLiveTelemetry(hardware) : null
+const { demo: mock, select, rolling } = useDemo(hardware)
 const initial = params.get('state')
-if (mock && scenarios.some((s) => s.id === initial)) mock.setScenario(initial as Scenario)
-if (mock) {
-    mock.seedGraphs(s => rolling.append(chartSample(s)))
-    watch(mock.snap, s => rolling.append(chartSample(s)), { immediate: true })
+if (useMock && !snapshotUrl) select(scenarios.find(s => s.id === initial)?.id ?? 'live')
+watch(saved, s => { if (s) hardware.append(chartSample(s)) })
+
+function toggleDemo() {
+    if (mock.value) {
+        select(null)
+        const url = new URL(location.href)
+        url.searchParams.delete('mock')
+        url.searchParams.delete('state')
+        window.history.replaceState(null, '', url)
+    } else select('live')
 }
-watch(saved, s => { if (s) rolling.append(chartSample(s)) })
 
 /* ---- session viewer (Stage 5) ---- */
 const openLog = shallowRef<SessionLog | null>(null)
@@ -70,34 +95,47 @@ const loadMsg = ref<string | null>(null)
 const loadError = ref<string | null>(null)
 watch(tab, () => (loadError.value = null))
 
-async function loadFrom(name: string, url: string) {
+let transfer: AbortController | undefined
+function cancel() {
+    transfer?.abort()
+    transfer = undefined
+    loadMsg.value = null
+}
+async function loadFrom(name: string, url: string, expected?: number) {
+    cancel()
+    const controller = new AbortController()
+    transfer = controller
+    const started = performance.now()
     loadMsg.value = `Loading ${name}...`
     loadError.value = null
     tab.value = 'sessions'
     try {
-        const r = await fetch(url)
+        const r = await fetch(url, { signal: controller.signal })
         if (!r.ok) throw new Error(await r.text())
-        // Stream so the user sees progress: logs come over the ESP32 at ~20 KB/s.
         const reader = r.body!.getReader()
-        const parts: Uint8Array[] = []
+        const decoder = new TextDecoder()
+        const parts: string[] = []
         let got = 0
         for (;;) {
             const { done, value } = await reader.read()
+            if (transfer !== controller) return
             if (done) break
-            parts.push(value)
+            parts.push(decoder.decode(value, { stream: true }))
             got += value.length
-            loadMsg.value = `Loading ${name}: ${Math.round(got / 1024)} KB`
+            const rate = Math.round(got / 1024 * 1000 / Math.max(1, performance.now() - started))
+            loadMsg.value = `Loading ${name} · ${expected ? Math.floor(100 * got / expected) + '% · ' : ''}${Math.round(got / 1024)} KB · ${rate} KB/s`
         }
-        const text = new TextDecoder().decode(await new Blob(parts as BlobPart[]).arrayBuffer())
-        openLog.value = parseLog(name, text)
-        loadMsg.value = null
+        if (expected && got !== expected) throw Error('File size differs from the recording list. Refresh and retry.')
+        parts.push(decoder.decode())
+        openLog.value = parseLog(name, parts.join(''))
     } catch (e) {
-        loadError.value = `Could not open ${name}: ${(e as Error).message}`
+        if (!controller.signal.aborted) loadError.value = `Could not open ${name}: ${(e as Error).message}`
     } finally {
-        loadMsg.value = null
+        if (transfer === controller) { loadMsg.value = null; transfer = undefined }
     }
 }
 async function openFile(file: File) {
+    cancel()
     tab.value = 'sessions'
     loadError.value = null
     try {
@@ -117,60 +155,73 @@ window.addEventListener('drop', (e) => {
 const logUrl = params.get('log')
 if (logUrl) loadFrom(logUrl.split('/').pop() ?? 'session.csv', logUrl)
 
-const snap = computed(() => (mock ? mock.snap.value : live ? live.snap.value : saved.value))
-const connected = computed(() => (live ? live.connected.value : true))
-const linkSilent = computed(() => (live ? live.linkSilent.value : false))
+const snap = computed(() => (mock.value ? mock.value.snap.value : live ? live.snap.value : saved.value))
+const connected = computed(() => !!mock.value || !live || live.connected.value)
+const linkSilent = computed(() => !mock.value && !!live?.linkSilent.value)
 </script>
 
 <template>
-    <header class="top">
-        <div class="brand">Charger Monitor</div>
-        <nav class="tabs">
+    <header class="top" :class="{ focus }">
+        <div v-if="!focus" class="brand">Charger Monitor</div>
+        <nav v-if="!focus" class="tabs">
             <button :class="{ on: tab === 'live' }" @click="tab = 'live'">Live</button>
             <button :class="{ on: tab === 'graphs' }" @click="tab = 'graphs'">Live graphs</button>
             <button :class="{ on: tab === 'pack' }" @click="tab = 'pack'">Pack</button>
             <button :class="{ on: tab === 'sessions' }" @click="tab = 'sessions'">Sessions</button>
+            <button :class="{ on: tab === 'diagnostics' }" @click="tab = 'diagnostics'">Diagnostics</button>
         </nav>
-        <div v-if="mock" class="mock">
-            <span>Mockup state</span>
-            <button
-                v-for="s in scenarios"
-                :key="s.id"
-                :class="{ on: mock.scenario.value === s.id }"
-                @click="mock.setScenario(s.id)"
-            >
-                {{ s.label }}
-            </button>
-        </div>
+        <button v-if="!focus" class="tool" @click="dark = !dark">{{ dark ? '☀ Light' : '☾ Dark' }}</button>
+        <button v-if="tab === 'live'" class="tool" @click="chargingMode">{{ focus ? 'Exit charging view' : '⛶ Charging view' }}</button>
+        <strong v-if="!mock" class="link" :class="{ online: connected && snap && !linkSilent && !snapshotUrl }">
+            {{ snapshotUrl ? 'Saved snapshot' : !connected ? 'Reconnecting' : linkSilent ? 'Monitor silent' : !snap ? 'Waiting for monitor' : 'Monitor connected' }}
+            <span v-if="live && live.age.value !== null" class="num"> · {{ (live.age.value / 1000).toFixed(1) }} s</span>
+        </strong>
     </header>
+    <div v-if="mock" class="mock" role="status">
+        <strong>DEMO · Simulated data</strong>
+        <span>{{ scenarios.find(s => s.id === mock?.scenario.value)?.label }}</span>
+        <button @click="toggleDemo">Exit demo</button>
+    </div>
+    <div v-else-if="!live && !snapshotUrl" class="notice">Local preview · No hardware feed. Enable Demo mode in Diagnostics.</div>
 
     <div v-if="!connected" class="notice" role="status">
-        No connection to the charger monitor - reconnecting. Values below are ageing and will show as STALE.
+        Reconnecting to the charger monitor. Live readings are unavailable.
     </div>
     <div v-else-if="linkSilent" class="notice" role="status">
-        Connected to the cart's Wi-Fi, but the monitor has stopped sending data. Values below are ageing and will show
-        as STALE.
+        Connected to the cart's Wi-Fi, but no recent monitor data has arrived. Last readings are stale.
     </div>
     <div v-if="snapshotError" class="notice" role="alert">{{ snapshotError }}</div>
 
-    <LiveGraphs v-if="tab === 'graphs'" :history="rolling" :snap="snap" :connected="connected" />
-    <main v-else-if="tab !== 'sessions' && !snap" class="todo">Waiting for data from the charger monitor...</main>
-    <LiveView v-else-if="tab === 'live' && snap" :snap="snap" :history="rolling" />
-    <PackView v-else-if="tab === 'pack' && snap" v-model="segment" :snap="snap" />
-    <main v-else-if="loadMsg" class="todo">{{ loadMsg }}</main>
-    <HistoryView
-        v-else-if="openLog"
-        :key="openLog.name"
-        :log="openLog"
-        @close="openLog = null"
-        @live="((openLog = null), (tab = 'live'))"
-    />
-    <template v-else>
-        <div v-if="loadError" class="notice error" role="alert">
-            <span>{{ loadError }}</span>
-            <button class="dismiss" @click="loadError = null">Back to sessions</button>
-        </div>
-        <SessionsView :mock="!!mock" @open="(n) => loadFrom(n, `/api/sessions/${n}`)" @file="openFile" />
+    <StatusBar v-if="snap && (tab === 'sessions' || tab === 'diagnostics')" :snap="snap" />
+    <KeepAlive :key="mock?.scenario.value ?? 'hardware'">
+        <LiveGraphs v-if="tab === 'graphs'" :history="rolling" :snap="snap" :connected="connected && !linkSilent" />
+    </KeepAlive>
+    <template v-if="tab !== 'graphs'">
+        <Diagnostics v-if="tab === 'diagnostics'" :key="mock ? 'demo' : 'hardware'"
+            :demo="mock?.scenario.value ?? null" :scenarios="scenarios" :saved="!!snapshotUrl"
+            @toggle="toggleDemo" @scenario="select" :snap="snap" :history="rolling" :malformed="live?.malformed.value ?? 0" :age="live?.age.value ?? null" />
+        <main v-else-if="tab !== 'sessions' && !snap" class="todo">Waiting for data from the charger monitor...</main>
+        <LiveView v-else-if="tab === 'live' && snap" :key="mock ? 'demo' : 'hardware'" :snap="snap" :history="rolling" @segment="openSegment" />
+        <PackView v-else-if="tab === 'pack' && snap" v-model="segment" :snap="snap" />
+        <main v-else-if="mock && live" class="todo">
+            Demo data stays in this tab. Exit demo to view SD recordings.
+            <button class="tool" @click="toggleDemo">Exit demo</button>
+        </main>
+        <main v-else-if="loadMsg" class="todo">{{ loadMsg }} <button class="tool" @click="cancel">Cancel</button></main>
+        <HistoryView
+            v-else-if="openLog"
+            :key="openLog.name"
+            :log="openLog"
+            @close="openLog = null"
+            @live="((openLog = null), (tab = 'live'))"
+        />
+        <template v-else>
+            <div v-if="loadError" class="notice error" role="alert">
+                <span>{{ loadError }}</span>
+                <button class="dismiss" @click="loadError = null">Back to sessions</button>
+            </div>
+            <SessionsView :mock="!!mock" @open="(n, bytes) => loadFrom(n, `/api/sessions/${n}`, bytes)" @file="openFile" />
+        </template>
     </template>
 </template>
 
@@ -178,29 +229,33 @@ const linkSilent = computed(() => (live ? live.linkSilent.value : false))
 .top {
     display: flex;
     align-items: center;
-    gap: 8px 24px;
-    padding: 8px 20px;
-    min-height: 56px;
+    gap: 5px 10px;
+    padding: 4px 20px;
+    min-height: 46px;
     background: var(--surface-tile);
     border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
 }
 .brand {
     font-weight: 700;
-    font-size: 18px;
+    font-size: 17px;
+    letter-spacing: -.03em;
+    border-left: 4px solid var(--blue);
+    padding-left: 10px;
 }
 button {
     font: inherit;
     background: none;
     border: 0;
-    padding: 8px 12px;
+    padding: 7px 11px;
+    font-size: 14px;
     border-radius: 6px;
     color: var(--ink-secondary);
     cursor: pointer;
 }
 button.on {
     color: var(--blue);
-    background: color-mix(in srgb, var(--blue) 10%, white);
+    background: color-mix(in srgb, var(--blue) 12%, var(--surface-tile));
     font-weight: 600;
 }
 .tabs {
@@ -208,20 +263,26 @@ button.on {
     flex-wrap: wrap;
     gap: 4px;
 }
+.link { margin-left: auto; font-size: 13px; color: var(--amber); }
+.link.online { color: var(--green); }
 .mock {
-    margin-left: auto;
+    position: sticky;
+    top: 0;
+    z-index: 10;
     display: flex;
     align-items: center;
-    gap: 2px;
-    font-size: 14px;
-    color: var(--ink-stale);
-    border: 1px dashed var(--border);
-    border-radius: 8px;
-    padding: 2px 4px 2px 10px;
+    justify-content: center;
+    gap: 10px;
+    padding: 4px 8px;
+    background: #ffda87;
+    color: #402600;
+    font-size: 13px;
 }
 .mock button {
-    font-size: 14px;
-    padding: 4px 10px;
+    color: inherit;
+    font-weight: 600;
+    padding: 3px 8px;
+    border: 1px solid currentColor;
 }
 .notice {
     padding: 10px 20px;
@@ -247,5 +308,16 @@ button.on {
     padding: 48px 20px;
     color: var(--ink-muted);
     text-align: center;
+}
+.tool { background: var(--surface-page); border: 1px solid var(--border); font-size: 12px; }
+.top.focus { min-height: 36px; }
+.link span { display: inline-block; min-width: 52px; }
+@media (max-width: 800px) {
+    .top { padding: 6px 9px; }
+    .tabs { order: 5; width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+    .tabs button { flex: none; padding: 7px; font-size: 13px; }
+    .brand { flex: 1 0 100%; font-size: 15px; }
+    .link { font-size: 12px; }
+    .mock { margin-left: 0; }
 }
 </style>

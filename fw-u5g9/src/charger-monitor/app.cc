@@ -198,10 +198,10 @@ void report(uint32_t now) {
     if (m->pre_rx.count) {
         std::printf(" state=%s ts=%uV pc=%uV relays:", cm_pre_state_name(m->pre_state), m->pre_tractive_v,
                     m->pre_precharge_v);
-        for (unsigned r = 0; r < CM_RELAY_COUNT; r++)
+        for (const auto r : cm_cart_relays)
             std::printf(" %s=%s", cm_pre_relay_name(r), (m->pre_relays >> r) & 1u ? "closed" : "open");
         std::printf(" flags=");
-        print_flags(m->pre_flags, cm_pre_flag_name, CM_PF_COUNT);
+        print_flags(m->pre_flags & CM_CART_PRE_FLAGS, cm_pre_flag_name, CM_PF_COUNT);
     }
     std::printf("\r\n");
 

@@ -37,9 +37,9 @@ const state = computed(() => {
 
 <style scoped>
 .banner {
-    padding: 14px 20px;
-    font-size: 19px;
-    font-weight: 500;
+    padding: 6px 20px;
+    font-size: 14px;
+    font-weight: 600;
     background: var(--surface-tile);
     border-bottom: 1px solid var(--border);
 }

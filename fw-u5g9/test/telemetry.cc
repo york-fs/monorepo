@@ -46,3 +46,16 @@ TEST(Telemetry, WireAndDerived) {
     ASSERT_TRUE(strstr(line, "\"src\":\"replay\"") && strstr(line, "\"elc\":[2,0,2897,24,1]"));
     ASSERT_TRUE(cm_wire_snapshot(&model, 1400, &status, line, 30) == 0);
 }
+
+TEST(Telemetry, CartRelayWirePositions) {
+    ASSERT_EQ(CM_CART_RELAY_COUNT, 3u);
+    EXPECT_EQ(cm_cart_relays[0], 2);
+    EXPECT_EQ(cm_cart_relays[1], 3);
+    EXPECT_EQ(cm_cart_relays[2], 1);
+    EXPECT_STREQ(cm_pre_relay_name(2), "AIR+");
+    EXPECT_STREQ(cm_pre_relay_name(3), "AIR-");
+    EXPECT_STREQ(cm_pre_relay_name(1), "Precharge");
+    EXPECT_EQ(CM_PRE_FAULT_MASK & 0x0fu, 0x0eu);
+    EXPECT_EQ(CM_CART_PRE_FLAGS & 1u, 0u);
+    EXPECT_EQ(CM_PRE_FAULT_MASK & (1u << CM_PF_WAITING_TS_VOLTAGE), 0u);
+}

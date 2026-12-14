@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, type CSSProperties } from 'vue'
+import { traceColor } from '@/theme'
+import type { Phase } from './observations'
+import { computed, shallowRef, onBeforeUnmount, onMounted, reactive, ref, type CSSProperties } from 'vue'
 import FaultBanner from '@/components/FaultBanner.vue'
 import PackTop from '@/components/PackTop.vue'
 import SegmentSides from '@/components/SegmentSides.vue'
@@ -16,7 +18,7 @@ import {
     fmtVolts,
 } from '@/domain/names'
 import HistoryChart, { type Marker, type Trace } from './HistoryChart.vue'
-import { buildSeries, faultBits, fmtElapsed, markerKind, snapshotAt, type LogEvent, type SessionLog } from './log'
+import { GAP_MS, buildSeries, parseLog, type LogSeries, faultBits, fmtElapsed, markerKind, snapshotAt, type LogEvent, type SessionLog } from './log'
 import { summarise, type StatGroup } from './summary'
 
 // Session viewer: charts on one time axis (seconds since session start), a
@@ -39,6 +41,7 @@ interface Mk {
     label: string
     e: LogEvent
 }
+const showBalance = ref(false)
 const markers = computed<Mk[]>(() => {
     const out: Mk[] = []
     // Fault bits last reported per source, so a new fault on a source that is
@@ -47,7 +50,14 @@ const markers = computed<Mk[]>(() => {
     for (const e of props.log.events) {
         const k = markerKind(e)
         if (!k) continue
-        if (k === 'fault' || k === 'clear') {
+        if (k === 'balance') {
+            if (!showBalance.value) continue
+            const mask = Number(e.fields[1])
+            if (!Number.isInteger(mask)) continue
+            const cells = Array.from({ length: PACK.cells }, (_, c) => c).filter(c => mask & (1 << c))
+            out.push({ t: e.t, kind: k, label: 'Balance · ' + e.fields[0] + ' · ' +
+                (cells.map(c => 'C' + c).join(', ') || 'off'), e })
+        } else if (k === 'fault' || k === 'clear') {
             const bits = faultBits(e) ?? 0
             const seg = e.type === 'SEG_FLAGS'
             const key = seg ? `seg ${e.fields[0]}` : 'bms'
@@ -67,6 +77,7 @@ const markers = computed<Mk[]>(() => {
 const chartMarkers = computed<Marker[]>(() =>
     markers.value.map((m) => ({ x: m.t / 1000, kind: m.kind, label: m.kind === 'mark' ? `M${m.e.fields[0] ?? ''}` : undefined })),
 )
+const eventLimit = ref(250)
 const filter = ref<'all' | Kind>('all')
 const visible = computed(() =>
     markers.value.filter((m) => filter.value === 'all' || m.kind === filter.value || (filter.value === 'fault' && m.kind === 'clear')),
@@ -93,8 +104,9 @@ function jump(dir: 1 | -1) {
     if (next) setCursor(next.t / 1000)
 }
 function setRange(min: number, max: number) {
-    range.min = Math.max(0, min)
-    range.max = Math.min(end, max)
+    const width = Math.min(end, Math.max(1, max - min))
+    range.min = Math.min(end - width, Math.max(0, min))
+    range.max = range.min + width
 }
 function resetZoom() {
     range.min = 0
@@ -108,7 +120,7 @@ function pan(dir: 1 | -1) {
     range.max = min + w
 }
 function key(ev: KeyboardEvent) {
-    if ((ev.target as HTMLElement)?.tagName === 'SELECT') return
+    if (['INPUT', 'SELECT'].includes((ev.target as HTMLElement)?.tagName)) return
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return // browser back/forward, word jumps...
     if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
         setCursor(cursor.value + (ev.key === 'ArrowRight' ? 1 : -1) * (ev.shiftKey ? 10 : 1))
@@ -119,22 +131,57 @@ onMounted(() => window.addEventListener('keydown', key))
 onBeforeUnmount(() => window.removeEventListener('keydown', key))
 
 /* ---- charts ---- */
-const voltTraces: Trace[] = [
-    { label: 'Highest cell', points: s.maxV, color: '#16191d' },
-    { label: 'Lowest cell', points: s.minV, color: '#16191d', dash: [6, 4], fill: 'previous', fillColor: 'rgba(31, 95, 191, 0.16)' },
-]
-const spreadTraces: Trace[] = [
-    { label: 'Spread', points: s.spreadMv, color: '#1f5fbf', width: 1.5, fill: 'zero', fillColor: 'rgba(31, 95, 191, 0.16)' },
-]
-const currentTraces: Trace[] = [
-    { label: 'HV+ sensor', points: s.hvPos, color: '#16191d' },
-    { label: 'HV- sensor', points: s.hvNeg, color: '#1f5fbf', dash: [6, 4] },
-]
-const tempTraces: Trace[] = [
-    { label: 'Hottest cell sensor', points: s.hotCell, color: '#16191d' }, // red is kept for BMS faults
-    { label: 'Coolest cell sensor', points: s.coolCell, color: '#1f5fbf', fill: 'previous', fillColor: 'rgba(31, 95, 191, 0.16)' },
-    { label: 'Hottest balancer', points: s.hotBalancer, color: '#5f6670', dash: [4, 3], width: 1.5 },
-]
+const comparison = shallowRef<{ name: string; data: LogSeries } | null>(null)
+const compareError = ref('')
+async function compare(event: Event) {
+    const input = event.target as HTMLInputElement
+    const file = input.files?.[0]
+    if (!file) return
+    input.value = ''
+    compareError.value = ''
+    try {
+        const other = parseLog(file.name, await file.text())
+        if (other.header.get('pack_map') !== props.log.header.get('pack_map')) throw Error('Different pack maps')
+        if (!other.t.length) throw Error('No samples')
+        comparison.value = { name: file.name, data: buildSeries(other) }
+    } catch (error) { compareError.value = (error as Error).message }
+}
+const phases = computed(() => {
+    const out: Phase[] = []
+    const q = props.log.cols.get('chg_q'), values = props.log.cols.get('chg_state')
+    props.log.t.forEach((ms, i) => {
+        const value = values?.[i]
+        if (q?.[i] !== 2 || value === undefined || !CHARGE_STATES[value]) return
+        const start = ms / 1000
+        const next = props.log.t[i + 1]
+        const stop = Math.min(end, next !== undefined && next - ms <= GAP_MS ? next / 1000 : start + 1)
+        const prev = out.at(-1)
+        if (prev && prev.phase === value + 1 && prev.end === start) prev.end = stop
+        else out.push({ start, end: stop, phase: value + 1 })
+    })
+    return out
+})
+type Line = [keyof LogSeries, string, string, Trace['fill']?, number[]?]
+function traces(lines: Line[]) {
+    return computed(() => {
+        const result: Trace[] = lines.map(([key, label, color, fill, dash]) => ({
+            label, points: s[key], color, fill, dash, fillColor: 'rgba(31,95,191,0.13)',
+        }))
+        const other = comparison.value
+        if (other) lines.forEach(([key, name], i) => result.push({
+            label: 'Compare · ' + name, points: other.data[key], width: 1.5, dash: [3, 4],
+            color: ['#ab5414', '#7541ac', '#5f6670'][i]!,
+        }))
+        return result
+    })
+}
+const voltTraces = traces([['maxV', 'Highest cell', '#1f5fbf'], ['minV', 'Lowest cell', '#087c83', 'previous']])
+const spreadTraces = traces([['spreadMv', 'Spread', '#1f5fbf']])
+const outputTraces = traces([['tractive', 'Tractive', '#1f5fbf'], ['chargerV', 'Charger output', '#5f6670']])
+const currentTraces = traces([['hvPos', 'HV+ sensor', '#1f5fbf'], ['hvNeg', 'HV- sensor', '#087c83', undefined, [6,4]],
+    ['chargerA', 'Charger output', '#7541ac']])
+const tempTraces = traces([['hotCell', 'Hottest cell sensor', '#1f5fbf'], ['coolCell', 'Coolest cell sensor', '#087c83', 'previous'],
+    ['hotBalancer', 'Hottest balancer', '#7541ac', undefined, [4,3]]])
 
 const big = reactive<Record<string, boolean>>({})
 const full = ref<string | null>(null)
@@ -186,7 +233,7 @@ const closeInfo = computed(() => {
     const f = Object.fromEntries(c.fields.map((x) => x.split('=') as [string, string]))
     return { reason: c.reason, dropped: Number(f.dropped ?? 0) }
 })
-const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTopStyle: t.dash ? 'dashed' : 'solid' })
+const legend = (t: Trace): CSSProperties => ({ borderTopColor: traceColor(t.color), borderTopStyle: t.dash ? 'dashed' : 'solid' })
 </script>
 
 <template>
@@ -208,6 +255,9 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
                 </div>
             </div>
             <div class="head-actions">
+                <input ref="compareInput" type="file" accept=".csv" hidden @change="compare" />
+                <button @click="($refs.compareInput as HTMLInputElement).click()">Compare with CSV</button>
+                <button v-if="comparison" @click="comparison = null">Remove overlay</button>
                 <button @click="emit('close')">All sessions</button>
                 <button class="primary" @click="emit('live')">Return to live</button>
             </div>
@@ -233,14 +283,19 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
             </div>
         </section>
 
+        <div v-if="compareError" role="alert">{{ compareError }}</div>
+        <div v-if="comparison" class="card">Overlay · {{ comparison.name }} · dashed traces aligned by elapsed time.
+            The summary, events, phase shading and pack reflect {{ log.name }}.</div>
         <section class="toolbar card">
             <div class="group">
                 <button title="Show the whole session" @click="resetZoom">Reset zoom</button>
                 <button title="Pan left" @click="pan(-1)">◀</button>
                 <button title="Pan right" @click="pan(1)">▶</button>
-                <span class="hint">Wheel or pinch to zoom, Shift+drag to pan, click or drag to move the cursor</span>
+                <span class="hint">Shading · blue CC, purple CV, green Complete</span>
+                <span class="hint">Ctrl+wheel or pinch to zoom, Shift+drag to pan, click or drag to move the cursor</span>
             </div>
             <div class="group">
+                <label><input v-model="showBalance" type="checkbox" /> Balance ticks above plots</label>
                 <select v-model="filter" aria-label="Events to jump between">
                     <option value="all">All events</option>
                     <option value="mark">Marks</option>
@@ -255,6 +310,15 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
 
         <div class="layout">
             <div class="charts">
+                <section class="card chart-card">
+                    <div class="card-head">Tractive and charger voltage</div>
+                    <ul class="legend">
+                        <li v-for="t in outputTraces" :key="t.label"><span class="sw" :style="legend(t)" />{{ t.label }}</li>
+                    </ul>
+                    <HistoryChart :traces="outputTraces" :range="range" :cursor="cursor" :markers="chartMarkers" :phases="phases"
+                        y-label="Voltage (V)" :y-decimals="1" unit="V" :height="210" :min-span="2"
+                        x-title="Time since session start" @cursor="setCursor" @range="setRange" />
+                </section>
                 <section :ref="(el) => (cards.volt = el as HTMLElement)" class="card chart-card">
                     <div class="card-head">
                         <span class="ttl">Cell voltage: highest and lowest, spread shaded</span>
@@ -268,13 +332,13 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
                         <li><span class="sw fill" />Spread between them</li>
                     </ul>
                     <HistoryChart
-                        :traces="voltTraces" :range="range" :cursor="cursor" :markers="chartMarkers"
+                        :traces="voltTraces" :range="range" :cursor="cursor" :markers="chartMarkers" :phases="phases"
                         y-label="Cell voltage (V)" :y-decimals="3" unit="V" :height="h('volt', 260, 0.62)" :min-span="0.05" hide-x
                         @cursor="setCursor" @range="setRange"
                     />
                     <HistoryChart
-                        :traces="spreadTraces" :range="range" :cursor="cursor" :markers="chartMarkers"
-                        y-label="Spread (mV)" :y-decimals="0" unit="mV" :height="h('volt', 150, 0.38)" :y-min="0" :min-span="20"
+                        :traces="spreadTraces" :range="range" :cursor="cursor" :markers="chartMarkers" :phases="phases"
+                        y-label="Spread (mV)" :y-decimals="0" unit="mV" :height="h('volt', 150, 0.38)" :min-span="20"
                         x-title="Time since session start"
                         @cursor="setCursor" @range="setRange"
                     />
@@ -292,7 +356,7 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
                         <li v-for="t in currentTraces" :key="t.label"><span class="sw" :style="legend(t)" />{{ t.label }}</li>
                     </ul>
                     <HistoryChart
-                        :traces="currentTraces" :range="range" :cursor="cursor" :markers="chartMarkers"
+                        :traces="currentTraces" :range="range" :cursor="cursor" :markers="chartMarkers" :phases="phases"
                         y-label="Current (A)" :y-decimals="1" unit="A" :height="h('cur', 220)" :min-span="2"
                         x-title="Time since session start"
                         @cursor="setCursor" @range="setRange"
@@ -311,7 +375,7 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
                         <li v-for="t in tempTraces" :key="t.label"><span class="sw" :style="legend(t)" />{{ t.label }}</li>
                     </ul>
                     <HistoryChart
-                        :traces="tempTraces" :range="range" :cursor="cursor" :markers="chartMarkers"
+                        :traces="tempTraces" :range="range" :cursor="cursor" :markers="chartMarkers" :phases="phases"
                         y-label="Temperature (°C)" :y-decimals="0" unit="°C" :height="h('temp', 220)" :min-span="10"
                         x-title="Time since session start"
                         @cursor="setCursor" @range="setRange"
@@ -381,10 +445,11 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
 
         <section class="card">
             <div class="card-head"><span class="ttl">Events</span><span class="hint">click to jump</span></div>
+            <button v-if="visible.length > eventLimit" @click="eventLimit += 250">Show more ({{ eventLimit }} of {{ visible.length }})</button>
             <table class="events">
                 <tbody>
                     <tr
-                        v-for="m in visible"
+                        v-for="m in visible.slice(0, eventLimit)"
                         :key="`${m.t}-${m.label}`"
                         :class="[m.kind, { at: Math.abs(m.t / 1000 - cursor) < 0.5 }]"
                         @click="setCursor(m.t / 1000)"
@@ -404,6 +469,7 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: t.color, borderTo
     display: grid;
     gap: 14px;
     padding: 14px 20px 32px;
+    grid-template-columns: minmax(0, 1fr);
     max-width: 1600px;
     margin: 0 auto;
 }
@@ -657,6 +723,6 @@ button.primary {
     font-weight: 600;
 }
 .events tr.at td {
-    background: color-mix(in srgb, var(--blue) 8%, white);
+    background: color-mix(in srgb, var(--blue) 12%, var(--surface-tile));
 }
 </style>

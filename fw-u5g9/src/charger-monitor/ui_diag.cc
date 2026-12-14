@@ -135,9 +135,9 @@ void ui_diag_update(const cm_model_t *m, uint32_t now, const ui_status_t *st) {
            static_cast<unsigned long>(m->bms_node.uptime_ms / 1000u), m->bms_node.mcu_temp_c,
            static_cast<unsigned long>(m->bms_node.can_lost_rx), static_cast<unsigned long>(m->bms_node.can_lost_tx));
     if (m->pre_rx.count) {
-        sb(&l, "Precharge %s, relays 0x%X, flags 0x%04X\n", cm_pre_state_name(m->pre_state), m->pre_relays,
-           m->pre_flags);
-        flag_list(&l, m->pre_flags, cm_pre_flag_name, CM_PF_COUNT);
+        sb(&l, "Precharge %s, relays 0x%X, flags 0x%04X\n", cm_pre_state_name(m->pre_state),
+           m->pre_relays & CM_CART_RELAY_MASK, m->pre_flags & CM_CART_PRE_FLAGS);
+        flag_list(&l, m->pre_flags & CM_CART_PRE_FLAGS, cm_pre_flag_name, CM_PF_COUNT);
         sb(&l, "TS %u V, precharge %u V\n", m->pre_tractive_v, m->pre_precharge_v);
     } else {
         sb(&l, "Precharge: no data\n");

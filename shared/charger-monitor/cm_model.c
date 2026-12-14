@@ -213,14 +213,14 @@ static const char *const k_segment_flags[CM_SF_COUNT] = {
     "Undertemperature", "Overtemperature", "Balancer overtemperature",
 };
 static const char *const k_pre_flags[CM_PF_COUNT] = {
-    "Discharge open", "Precharge closed", "AIR+ closed", "AIR- closed", "Precharge sample voltage",
-    "Waiting discharge", "Waiting activation", "Shutdown open", "Precharge open", "AIR+ open",
+    "Reserved", "Precharge closed", "AIR+ closed", "AIR- closed", "Precharge sample voltage",
+    "Waiting for TS voltage to fall", "Waiting activation", "Shutdown open", "Precharge open", "AIR+ open",
     "AIR- open", "Deactivation", "Slow deviation", "Fast deviation", "Rate limit",
 };
 static const char *const k_pre_states[CM_PRE_STATE_COUNT] = {
     "LED check", "Precheck", "Standby", "Precharge", "Precharge hold", "Active",
 };
-static const char *const k_relays[CM_RELAY_COUNT] = { "Discharge", "Precharge", "AIR+", "AIR-" };
+const uint8_t cm_cart_relays[CM_CART_RELAY_COUNT] = { CM_RELAY_AIR_POS, CM_RELAY_AIR_NEG, CM_RELAY_PRECHARGE };
 static const char *const k_charge[3] = { "CC", "CV", "Complete" };
 static const char *const k_elcon_flags[CM_EF_COUNT] = {
     "Hardware failure", "Overtemperature", "Input voltage fault", "Battery not detected", "Communication timeout",
@@ -230,6 +230,13 @@ const char *cm_bms_master_flag_name(unsigned b) { return b < CM_MF_COUNT ? k_mas
 const char *cm_bms_segment_flag_name(unsigned b) { return b < CM_SF_COUNT ? k_segment_flags[b] : "Unknown"; }
 const char *cm_pre_flag_name(unsigned b) { return b < CM_PF_COUNT ? k_pre_flags[b] : "Unknown"; }
 const char *cm_pre_state_name(unsigned s) { return s < CM_PRE_STATE_COUNT ? k_pre_states[s] : "Unknown"; }
-const char *cm_pre_relay_name(unsigned r) { return r < CM_RELAY_COUNT ? k_relays[r] : "Unknown"; }
+const char *cm_pre_relay_name(unsigned r) {
+    switch (r) {
+    case CM_RELAY_AIR_POS: return "AIR+";
+    case CM_RELAY_AIR_NEG: return "AIR-";
+    case CM_RELAY_PRECHARGE: return "Precharge";
+    default: return "Unknown";
+    }
+}
 const char *cm_charge_state_name(unsigned s) { return s < 3 ? k_charge[s] : "Unknown"; }
 const char *cm_elcon_flag_name(unsigned b) { return b < CM_EF_COUNT ? k_elcon_flags[b] : "Unknown"; }

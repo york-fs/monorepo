@@ -76,7 +76,12 @@ enum cm_bms_segment_flag {
 
 enum cm_charge_state { CM_CHARGE_CC = 0, CM_CHARGE_CV = 1, CM_CHARGE_COMPLETE = 2 };
 
-enum cm_pre_relay { CM_RELAY_DISCHARGE, CM_RELAY_PRECHARGE, CM_RELAY_AIR_POS, CM_RELAY_AIR_NEG, CM_RELAY_COUNT };
+/* Wire bit positions are fixed. Bit 0 in both precharge fields is unused on the cart. */
+enum cm_pre_relay { CM_RELAY_PRECHARGE = 1, CM_RELAY_AIR_POS = 2, CM_RELAY_AIR_NEG = 3 };
+#define CM_CART_RELAY_COUNT 3u
+#define CM_CART_RELAY_MASK 0x0Eu
+#define CM_CART_PRE_FLAGS 0xFFFEu
+extern const uint8_t cm_cart_relays[CM_CART_RELAY_COUNT];
 
 enum cm_pre_state {
     CM_PRE_LED_CHECK, CM_PRE_PRECHECK, CM_PRE_STANDBY, CM_PRE_PRECHARGE, CM_PRE_PRECHARGE_HOLD,
@@ -84,15 +89,14 @@ enum cm_pre_state {
 };
 
 enum cm_pre_flag {
-    CM_PF_DISCHARGE_OPEN, CM_PF_PRECHARGE_CLOSED, CM_PF_AIR_POS_CLOSED, CM_PF_AIR_NEG_CLOSED,
-    CM_PF_PRECHARGE_SAMPLE_VOLTAGE, CM_PF_WAITING_DISCHARGE, CM_PF_WAITING_ACTIVATION,
+    CM_PF_RESERVED_0, CM_PF_PRECHARGE_CLOSED, CM_PF_AIR_POS_CLOSED, CM_PF_AIR_NEG_CLOSED,
+    CM_PF_PRECHARGE_SAMPLE_VOLTAGE, CM_PF_WAITING_TS_VOLTAGE, CM_PF_WAITING_ACTIVATION,
     CM_PF_SHUTDOWN_OPEN, CM_PF_PRECHARGE_OPEN, CM_PF_AIR_POS_OPEN, CM_PF_AIR_NEG_OPEN,
     CM_PF_DEACTIVATION, CM_PF_SLOW_DEVIATION, CM_PF_FAST_DEVIATION, CM_PF_RATE_LIMIT,
     CM_PF_COUNT
 };
-/* Precharge flags the monorepo dashboard classes as faults (the rest are
- * "waiting" or "deactivation" states): every bit except 5, 6, 11 and 14. */
-#define CM_PRE_FAULT_MASK 0x379Fu
+/* Exclude reserved bit 0 and status bits 5, 6, 11 and 14. */
+#define CM_PRE_FAULT_MASK 0x379Eu
 
 /* Elcon status byte (monorepo elcon::Status, Elcon CAN protocol byte 4). */
 enum cm_elcon_flag {

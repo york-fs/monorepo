@@ -29,8 +29,8 @@ The data formats are in [log-format.md](log-format.md) and
   "Not charging" is never inferred.
 - **Current.** Two sensors (HV+, HV-) shown with equal weight and "Sign not
   yet confirmed" until a capture while charging settles the convention.
-- **Precharge** (node 0x04). State, AIR+, AIR-, Precharge and Discharge
-  relays and tractive voltage. A red FAULT tag only for fault flags; waiting
+- **Precharge** (node 0x04). State, AIR+, AIR- and Precharge relays,
+  and tractive voltage. Bit 0 of the relay and flag fields is ignored on the cart. A red FAULT tag only for fault flags; waiting
   and deactivation flags are notes.
 - **Elcon HK-J-440-10.** Its 1 s status 0x18FF50E5 doubles as the heartbeat:
   online while under 3 s old, otherwise "Offline, n s ago" or "Not seen".

@@ -29,7 +29,33 @@
 
 static link_stats_t s_stats;
 
-const link_stats_t *link_stats(void) { return &s_stats; }
+static portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
+static QueueHandle_t uart_events;
+
+link_stats_t link_stats(void)
+{
+    portENTER_CRITICAL(&stats_lock);
+    link_stats_t stats = s_stats;
+    portEXIT_CRITICAL(&stats_lock);
+    return stats;
+}
+
+static void count(uint32_t *counter)
+{
+    portENTER_CRITICAL(&stats_lock);
+    (*counter)++;
+    portEXIT_CRITICAL(&stats_lock);
+}
+
+static void uart_stats_task(void *arg)
+{
+    uart_event_t event;
+    for (;;) {
+        if (!xQueueReceive(uart_events, &event, portMAX_DELAY)) continue;
+        if (event.type == UART_FRAME_ERR || event.type == UART_PARITY_ERR) count(&s_stats.uart_errors);
+        if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL) count(&s_stats.uart_overflows);
+    }
+}
 
 /* Standard (zlib/IEEE) CRC-32, same as shared/charger-monitor/cm_wire.c on the STM32. */
 uint32_t link_crc32(const uint8_t *p, size_t len)
@@ -57,7 +83,17 @@ static int hexval(char c)
 static void handle_line(char *line, size_t len)
 {
     /* Also catches a reboot whose first received uptime exceeds the old one. */
-    if (strncmp(line, "# charger monitor ", 18) == 0) history_reset();
+    if (strncmp(line, "# charger monitor ", 18) == 0) {
+        history_reset();
+        const char *v = line + 18;
+        size_t n = strspn(v, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-+");
+        if (n && n < sizeof s_stats.monitor_version && v[n] == ' ') {
+            portENTER_CRITICAL(&stats_lock);
+            memcpy(s_stats.monitor_version, v, n);
+            s_stats.monitor_version[n] = 0;
+            portEXIT_CRITICAL(&stats_lock);
+        }
+    }
     /* File replies (listing, chunks, errors) go to whoever asked (files.c). */
     if (len > 3 && (memcmp(line, "L1,", 3) == 0 || memcmp(line, "D1,", 3) == 0 || memcmp(line, "E1,", 3) == 0)) {
         files_on_reply(line, len);
@@ -69,7 +105,7 @@ static void handle_line(char *line, size_t len)
     for (int i = 3; i < 11; i++) {
         const int v = hexval(line[i]);
         if (v < 0) {
-            s_stats.snapshots_bad++;
+            count(&s_stats.snapshots_bad);
             return;
         }
         want = (want << 4) | (uint32_t)v;
@@ -77,11 +113,13 @@ static void handle_line(char *line, size_t len)
     const char *json = line + 12;
     const size_t json_len = len - 12;
     if (link_crc32((const uint8_t *)json, json_len) != want) {
-        s_stats.snapshots_bad++;
+        count(&s_stats.snapshots_bad);
         return;
     }
+    portENTER_CRITICAL(&stats_lock);
     s_stats.snapshots_ok++;
     s_stats.last_snapshot_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&stats_lock);
     web_publish_snapshot(json, json_len, history_snapshot(json));
 }
 
@@ -114,6 +152,7 @@ static void stm32_to_pc_task(void *arg)
             } else if (len < LINK_LINE_MAX) {
                 line[len++] = c;
             } else {
+                if (!overlong) count(&s_stats.long_lines);
                 overlong = true;
             }
         }
@@ -146,7 +185,7 @@ void link_start(void)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 16384, 0, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 16384, 0, 32, &uart_events, 0));
     ESP_ERROR_CHECK(uart_param_config(LINK_UART, &cfg));
     ESP_ERROR_CHECK(uart_set_pin(LINK_UART, LINK_TX_PIN, LINK_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
 
@@ -155,6 +194,7 @@ void link_start(void)
     usb.rx_buffer_size = 16384;
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
 
+    ESP_ERROR_CHECK(xTaskCreate(uart_stats_task, "uart-stats", 2048, NULL, 11, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     xTaskCreate(stm32_to_pc_task, "stm2pc", 6144, NULL, 12, NULL);
     xTaskCreate(pc_to_stm32_task, "pc2stm", 4096, NULL, 10, NULL);
 }

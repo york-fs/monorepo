@@ -82,16 +82,18 @@ void web_publish_snapshot(const char *json, size_t len, const history_sample_t *
     if (!s_send_queued)
         queue = s_send_queued = true;
     xSemaphoreGive(s_lock);
-    if (queue && httpd_queue_work(s_server, broadcast, NULL) != ESP_OK)
+    if (queue && httpd_queue_work(s_server, broadcast, NULL) != ESP_OK) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
         s_send_queued = false;
+        xSemaphoreGive(s_lock);
+    }
 }
 
 static esp_err_t ws_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET)
         return ESP_OK; /* handshake done; snapshots arrive via broadcast() */
-    /* The only message a browser sends is its clock, "T,<unix ms>", which is
-     * passed to the STM32 to set the RTC. Anything else is read and ignored. */
+    /* Echo the heartbeat locally. Only the clock line goes to the STM32. */
     uint8_t buf[48];
     httpd_ws_frame_t f = { .payload = buf };
     if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK)
@@ -100,6 +102,8 @@ static esp_err_t ws_handler(httpd_req_t *req)
         return ESP_FAIL; /* unread payload would corrupt the framing: close this client */
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK)
         return ESP_FAIL;
+    if (f.type == HTTPD_WS_TYPE_TEXT && f.len == 1 && buf[0] == 'P')
+        return httpd_ws_send_frame(req, &f);
     if (f.type == HTTPD_WS_TYPE_TEXT && f.len > 2 && buf[0] == 'T' && buf[1] == ',') {
         buf[f.len] = '\n';
         link_send_to_stm32((const char *)buf, f.len + 1);
@@ -109,14 +113,19 @@ static esp_err_t ws_handler(httpd_req_t *req)
 
 static esp_err_t info_handler(httpd_req_t *req)
 {
-    const link_stats_t *ls = link_stats();
-    const int64_t age_ms = ls->last_snapshot_us ? (esp_timer_get_time() - ls->last_snapshot_us) / 1000 : -1;
-    char body[256];
+    const link_stats_t ls = link_stats();
+    const int64_t age_ms = ls.last_snapshot_us ? (esp_timer_get_time() - ls.last_snapshot_us) / 1000 : -1;
+    char body[512];
     snprintf(body, sizeof body,
-             "{\"fw\":\"%s\",\"snapshots_ok\":%lu,\"snapshots_bad\":%lu,\"last_snapshot_age_ms\":%lld,"
-             "\"history_capacity\":%lu,\"psram_free_bytes\":%u}", FW_VERSION,
-             (unsigned long)ls->snapshots_ok, (unsigned long)ls->snapshots_bad, (long long)age_ms,
-             (unsigned long)history_capacity(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+             "{\"monitor_version\":\"%s\",\"uart_errors\":%lu,\"uart_overflows\":%lu,\"long_lines\":%lu,"
+             "\"fw\":\"%s\",\"snapshots_ok\":%lu,\"snapshots_bad\":%lu,\"last_snapshot_age_ms\":%lld,"
+             "\"history_capacity\":%lu,\"detail_capacity\":%lu,\"heap_free_bytes\":%u,\"uptime_ms\":%lld,\"psram_free_bytes\":%u}",
+             ls.monitor_version, (unsigned long)ls.uart_errors, (unsigned long)ls.uart_overflows,
+             (unsigned long)ls.long_lines, FW_VERSION,
+             (unsigned long)ls.snapshots_ok, (unsigned long)ls.snapshots_bad, (long long)age_ms,
+             (unsigned long)history_capacity(), (unsigned long)detail_capacity(),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (long long)(esp_timer_get_time()/1000),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, body);

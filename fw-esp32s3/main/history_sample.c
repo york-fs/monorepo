@@ -1,6 +1,6 @@
 /* Read the compact, whitespace-free J1 v1 grammar emitted by cm_wire.c.
  * Process numeric arrays in place so a snapshot needs no JSON tree on the heap. */
-#include "history.h"
+#include "history_sample.h"
 #include "cm_pack.h"
 #include <limits.h>
 #include <stdlib.h>
@@ -34,20 +34,28 @@ static bool numbers(const char **cursor, int64_t *values, size_t count)
     return true;
 }
 
-static bool temperatures(const char *p, history_sample_t *s)
+static bool segments(const char *p, history_sample_t *s, detail_t *detail)
 {
     int64_t q[6], values[24];
     for (int seg = 0; seg < CM_PACK_FITTED_SEGMENTS; seg++) {
-        /* Segment prefix, voltage group quality, temperature group quality,
-         * cell voltages, thermistor channels (see docs/link-protocol.md). */
+        int64_t summary[5], vq[8], mv[16];
         if (!p || *p++ != '[') return false;
-        const char *voltage_q = strchr(p, '[');
-        if (!voltage_q || !(p = strchr(voltage_q, ']')) || *++p != ',') return false;
-        p++;
-        if (!numbers(&p, q, 6) || *p++ != ',' || *p++ != '[') return false;
-        p = strchr(p, ']');
-        if (!p || *++p != ',') return false;
-        p++;
+        for (int k = 0; k < 5; ++k) {
+            char *end;
+            summary[k] = strtoll(p, &end, 10);
+            if (end == p || *end != ',') return false;
+            p = end + 1;
+        }
+        if (summary[0] == 2) {
+            s->segment_faults |= summary[2];
+            s->balance[seg] = summary[4] & ((1u << CM_PACK_CELLS) - 1);
+        } else s->balance[seg] = UINT16_MAX;
+        if (!numbers(&p, vq, 8) || *p++ != ',' || !numbers(&p, q, 6) || *p++ != ',' ||
+            !numbers(&p, mv, 16) || *p++ != ',') return false;
+        for (int c = 0; c < CM_PACK_CELLS; ++c) {
+            if (vq[2*(c/4)] == 2 && mv[c] >= 0 && mv[c] < UINT16_MAX)
+                detail->mv[seg * CM_PACK_CELLS + c] = mv[c];
+        }
         if (!numbers(&p, values, 24) || *p++ != ']' || *p++ != ',') return false;
         for (int ch = 0; ch < 4 + CM_PACK_CELL_THERMS; ch++) {
             const int64_t quality = q[2 * (ch / 8)], value = values[ch];
@@ -61,6 +69,7 @@ static bool temperatures(const char *p, history_sample_t *s)
                 if (!s->balancers_seen || value > s->hot_balancer) s->hot_balancer = value;
                 s->balancers_seen++;
             } else {
+                detail->temp[seg * CM_PACK_CELL_THERMS + ch - 4] = value;
                 if (!s->cells_seen || value < s->cool_cell) s->cool_cell = value;
                 if (!s->cells_seen || value > s->hot_cell) s->hot_cell = value;
                 s->cells_seen++;
@@ -70,7 +79,7 @@ static bool temperatures(const char *p, history_sample_t *s)
     return true;
 }
 
-bool history_decode(const char *json, history_sample_t *s)
+bool history_decode(const char *json, history_sample_t *s, detail_t *detail)
 {
     const char *time = field(json, "\"t\":");
     if (!time || strncmp(json, "{\"v\":1,", 7) != 0) return false;
@@ -78,7 +87,9 @@ bool history_decode(const char *json, history_sample_t *s)
     const int64_t ms = strtoll(time, &end, 10);
     if (end == time || *end != ',' || ms < 0 || ms > UINT32_MAX) return false;
     *s = (history_sample_t){ .uptime_ms = ms, .replay = strstr(json, "\"src\":\"replay\"") != NULL };
-    int64_t a[6];
+    memset(detail->mv, 0xff, sizeof detail->mv);
+    memset(detail->temp, 0x80, sizeof detail->temp);
+    int64_t a[7];
     const char *p = field(json, "\"cur\":");
     if (!numbers(&p, a, 4) || a[0] < 0 || a[0] > 2) return false;
     if (a[2] != INT64_MIN && a[3] != INT64_MIN) {
@@ -95,5 +106,21 @@ bool history_decode(const char *json, history_sample_t *s)
         s->low_mv = a[2];
         s->high_mv = a[3];
     }
-    return temperatures(field(json, "\"seg\":["), s);
+    p = field(json, "\"rec\":");
+    if (numbers(&p, a, 3)) { s->recording = a[0]; s->session = a[1]; }
+    p = field(json, "\"chg\":");
+    if (numbers(&p, a, 3) && a[0] == 2 && a[2] >= 0 && a[2] <= 2) s->phase = a[2]+1;
+    p = field(json, "\"st\":");
+    if (numbers(&p, a, 4)) { s->status_q = a[0]; if (a[0] == 2) s->bms_flags = a[2]; }
+    p = field(json, "\"elc\":");
+    if (numbers(&p, a, 5) && a[2] != INT64_MIN && a[3] != INT64_MIN) {
+        s->charger_q = a[0]; s->charger_dv = a[2]; s->charger_da = a[3];
+        if (a[0] == 2) s->charger_flags = a[4];
+    }
+    p = field(json, "\"pre\":");
+    if (numbers(&p, a, 7) && a[3] != INT64_MIN) {
+        s->pre_q = a[0]; s->tractive_v = a[3];
+        if (a[0] == 2) s->pre_flags = a[4];
+    }
+    return segments(field(json, "\"seg\":["), s, detail);
 }

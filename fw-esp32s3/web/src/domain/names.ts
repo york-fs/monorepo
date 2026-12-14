@@ -62,12 +62,12 @@ export const SEGMENT_FLAGS = [
 export const SEGMENT_FLAG_DISCONNECTED = 0
 
 export const PRECHARGE_FLAGS = [
-    'Discharge open',
+    'Reserved',
     'Precharge closed',
     'AIR+ closed',
     'AIR- closed',
     'Precharge sample voltage',
-    'Waiting discharge',
+    'Waiting for TS voltage to fall',
     'Waiting activation',
     'Shutdown open',
     'Precharge open',
@@ -79,9 +79,9 @@ export const PRECHARGE_FLAGS = [
     'Rate limit',
 ] as const
 
-/** Precharge flags the monorepo dashboard classes as faults (CM_PRE_FAULT_MASK);
- *  the rest are waiting/deactivation states. */
-export const PRECHARGE_FAULT_MASK = 0x379f
+/** Bit 0 is unused on the cart. Keep original wire positions, as in cm_model.h. */
+export const CART_PRE_FLAGS = 0xfffe
+export const PRECHARGE_FAULT_MASK = 0x379e
 
 /** Elcon status bits (monorepo elcon::Status). */
 export const ELCON_FLAGS = [
@@ -101,7 +101,6 @@ export const RELAYS = [
     { bit: 2, label: 'AIR+' },
     { bit: 3, label: 'AIR-' },
     { bit: 1, label: 'Precharge' },
-    { bit: 0, label: 'Discharge' },
 ] as const
 
 export const CHARGE_STATES = ['CC', 'CV', 'Complete'] as const

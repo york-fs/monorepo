@@ -247,13 +247,25 @@ size_t unbase64(const char *in, uint8_t *out) {
     return n;
 }
 
-uint8_t *download(const char *name, size_t *size) {
+uint8_t *download(const char *name, size_t *size, bool paired = false) {
     size_t cap = 1u << 16, len = 0;
     uint8_t *out = static_cast<uint8_t *>(std::malloc(cap));
+    const char *pending = nullptr;
     for (;;) {
         char q[64], prefix[48];
-        std::snprintf(q, sizeof q, "Q1,READ,%s,%zu,3072", name, len);
-        const char *r = request(q);
+        const char *r = pending;
+        pending = nullptr;
+        if (!r) {
+            std::snprintf(q, sizeof q, "Q1,READ,%s,%zu,3072", name, len);
+            r = request(q);
+            if (paired && len) {
+                // The ESP32 sends two requests before consuming either reply.
+                pending = s_tx + s_tx_len;
+                std::snprintf(q, sizeof q, "Q1,READ,%s,%zu,3072", name, len + 3072);
+                EXPECT_TRUE(file_server_handle(q));
+                EXPECT_TRUE(s_tx_len < 16384u);
+            }
+        }
         std::snprintf(prefix, sizeof prefix, "D1,%s,%zu,", name, len);
         EXPECT_TRUE(std::strncmp(r, prefix, std::strlen(prefix)) == 0);
         char *p;
@@ -270,6 +282,8 @@ uint8_t *download(const char *name, size_t *size) {
             break;
         }
         len += n;
+        if (n < 3072u)
+            pending = nullptr;
     }
     *size = len;
     return out;
@@ -385,6 +399,9 @@ void session_mode() {
 
     /* Download over the link: byte-identical, every chunk CRC-checked. */
     uint8_t *got = download("S0001.CSV", &dn);
+    ASSERT_TRUE(dn == n && std::memcmp(got, text, n) == 0);
+    std::free(got);
+    got = download("S0001.CSV", &dn, true);
     ASSERT_TRUE(dn == n && std::memcmp(got, text, n) == 0);
     std::free(got);
     std::free(text);

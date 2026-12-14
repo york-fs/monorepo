@@ -3,13 +3,19 @@ import { decimate, type Point } from './log'
 
 const CAPACITY = 86400
 const BLOCK = 256
-export const metrics = ['high', 'low', 'spread', 'positive', 'negative', 'hot', 'cool', 'balancer'] as const
+export const metrics = ['high', 'low', 'spread', 'positive', 'negative', 'hot', 'cool', 'balancer', 'chargerV', 'chargerA', 'tractive'] as const
 export type Metric = typeof metrics[number]
 export interface Sample {
     ms: number
     generation: number
     sequence: number
     replay: boolean
+    mock?: boolean
+    phase: number // 0 unknown, 1 CC, 2 CV, 3 complete
+    session: number | null
+    faults: number[] // BMS, segments combined, precharge, charger
+    balance: number[] // -1 unknown
+    detail?: { mv: (number | null)[]; temp: (number | null)[] } // local preview only
     // Quality codes follow J1, with separate coverage for the two sensor types.
     q: number[]
     cells: number
@@ -17,21 +23,27 @@ export interface Sample {
     values: Record<Metric, number>
 }
 
-function decode(view: DataView, i: number): Sample {
+export function decode(view: DataView, i: number): Sample {
     const low = view.getUint16(i + 16, true), high = view.getUint16(i + 18, true)
+    const u16 = (offset: number) => view.getUint16(i + offset, true)
     return {
+        phase: view.getUint8(i + 58),
+        session: view.getUint8(i + 63) === 3 ? u16(46) : null,
+        faults: [u16(42), u16(30), u16(44), view.getUint8(i + 61)],
+        balance: Array.from({ length: 5 }, (_, k) => view.getInt16(i + 48 + k * 2, true)),
         generation: view.getUint32(i, true), ms: view.getUint32(i + 4, true),
         sequence: view.getUint32(i + 32, true), replay: !!view.getUint8(i + 29),
         cells: view.getUint8(i + 27), balancers: view.getUint8(i + 28),
-        q: Array.from({ length: 4 }, (_, k) => view.getUint8(i + 23 + k)),
+        q: [23, 24, 25, 26, 59, 60, 62].map(k => view.getUint8(i + k)),
         values: {
+            chargerV: u16(36) / 10, chargerA: u16(38) / 10, tractive: u16(40),
             low: low / 1000, high: high / 1000, spread: high - low,
             positive: view.getInt32(i + 8, true) / 1000, negative: view.getInt32(i + 12, true) / 1000,
             cool: view.getInt8(i + 20), hot: view.getInt8(i + 21), balancer: view.getInt8(i + 22),
         },
     }
 }
-export const group: Record<Metric, number> = { high: 0, low: 0, spread: 0, positive: 1, negative: 1, hot: 2, cool: 2, balancer: 3 }
+export const group: Record<Metric, number> = { high: 0, low: 0, spread: 0, positive: 1, negative: 1, hot: 2, cool: 2, balancer: 3, chargerV: 4, chargerA: 4, tractive: 5 }
 interface Block {
     rows: (Sample | undefined)[]
     // Cache extrema for broad views. Only the block receiving data is rebuilt.
@@ -211,7 +223,7 @@ export function useRollingHistory(remote: boolean) {
                     block.rows.forEach((s, i) => {
                         if (!s) return
                         const x = key * BLOCK + i
-                        if (!prev || Math.floor(prev.ms / 1000) + 1 !== x || prev.replay !== s.replay)
+                        if (!prev || Math.floor(prev.ms / 1000) + 1 !== x || prev.replay !== s.replay || prev.session !== s.session)
                             points.push({ x: x - 0.01, y: null })
                         points.push({ x, y: s.q[group[m]] === 2 ? s.values[m] : null })
                         prev = s
@@ -228,6 +240,15 @@ export function useRollingHistory(remote: boolean) {
         }
         return result
     }
-    return { revision, epoch, newest, status, oldest, at, traces, select, append, wire, connection }
+    function samples(min: number, max: number) {
+        revision.value
+        const rows: Sample[] = []
+        for (let t = Math.max(0, Math.ceil(min), newest.value - CAPACITY + 1); t <= Math.min(max, newest.value); t++) {
+            const row = at(t)
+            if (row) rows.push(row)
+        }
+        return rows
+    }
+    return { remote, samples, revision, epoch, newest, status, oldest, at, traces, select, append, wire, connection }
 }
 export type RollingHistory = ReturnType<typeof useRollingHistory>

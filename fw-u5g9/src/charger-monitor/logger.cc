@@ -277,7 +277,7 @@ void write_events(const cm_model_t *m, uint32_t now, bool replay) {
         s_last.pre_state = m->pre_state;
         s_last.pre_relays = m->pre_relays;
         s_last.pre_flags = m->pre_flags;
-        flag_names(names, sizeof names, m->pre_flags, cm_pre_flag_name);
+        flag_names(names, sizeof names, m->pre_flags & CM_CART_PRE_FLAGS, cm_pre_flag_name);
         csv("E,%lu,PRECHARGE,%s,relays=0x%X,flags=0x%04X,%s\n", t, cm_pre_state_name(m->pre_state), m->pre_relays,
             m->pre_flags, names);
     }

@@ -5,7 +5,7 @@ import { computed, onMounted, ref } from 'vue'
 // ESP32). Completed files download as-is; the session still recording can be
 // downloaded once it closes.
 const props = defineProps<{ mock: boolean }>()
-const emit = defineEmits<{ open: [name: string]; file: [file: File] }>()
+const emit = defineEmits<{ open: [name: string, bytes: number]; file: [file: File] }>()
 
 interface SessionFile {
     name: string
@@ -67,6 +67,8 @@ const ERRORS: Record<string, string> = {
     error: 'The monitor did not answer. Try again.',
 }
 
+const query = ref('')
+const sort = ref('newest')
 const sessions = computed<Session[]>(() => {
     const byId = new Map<string, Session>()
     for (const f of files.value) {
@@ -79,7 +81,13 @@ const sessions = computed<Session[]>(() => {
         s.open ||= f.open
         byId.set(id, s)
     }
-    return [...byId.values()].sort((a, b) => b.id.localeCompare(a.id)) // newest first
+    const needle = query.value.trim().toLowerCase()
+    return [...byId.values()].filter(s => [s.id, s.date, s.open ? 'recording' : 'ended'].join(' ').toLowerCase().includes(needle))
+        .sort((a, b) => {
+            if (sort.value === 'size') return (b.csv?.size ?? 0) - (a.csv?.size ?? 0)
+            if (sort.value === 'id') return b.id.localeCompare(a.id)
+            return (sort.value === 'oldest' ? 1 : -1) * a.date.localeCompare(b.date)
+        })
 })
 
 function size(bytes: number): string {
@@ -108,14 +116,22 @@ onMounted(refresh)
                     <button class="refresh" :disabled="loading" @click="refresh">{{ loading ? 'Loading…' : 'Refresh' }}</button>
                 </span>
             </div>
+            <div class="actions">
+                <input v-model="query" placeholder="Session, date or status" aria-label="Search sessions" type="search" />
+                <select v-model="sort" aria-label="Sort sessions">
+                    <option value="newest">Newest date</option><option value="oldest">Oldest date</option>
+                    <option value="size">Largest CSV</option><option value="id">Highest session number</option>
+                </select>
+                <span class="note">{{ sessions.length }} sessions</span>
+            </div>
             <p v-if="error" class="note">{{ error }}</p>
-            <p v-else-if="!loading && sessions.length === 0" class="note">No sessions on the card yet.</p>
+            <p v-else-if="!loading && sessions.length === 0" class="note">{{ query ? 'No matching sessions.' : 'No sessions on the card yet.' }}</p>
             <div v-if="sessions.length" class="table-scroll">
             <table>
                 <thead>
                     <tr>
                         <th>Session</th>
-                        <th>Started</th>
+                        <th>File date</th>
                         <th>Status</th>
                         <th></th>
                         <th class="r">Log (CSV)</th>
@@ -131,7 +147,7 @@ onMounted(refresh)
                             <span v-else>Ended</span>
                         </td>
                         <td>
-                            <button v-if="s.csv && !s.open" class="open" @click="emit('open', s.csv.name)">Open</button>
+                            <button v-if="s.csv && !s.open" class="open" @click="emit('open', s.csv.name, s.csv.size)">Open</button>
                         </td>
                         <td class="r">
                             <a v-if="s.csv && !s.open" :href="`/api/sessions/${s.csv.name}`" :download="s.csv.name">
@@ -234,5 +250,17 @@ a {
     border-radius: 6px;
     padding: 6px 12px;
     cursor: pointer;
+}
+input, select { font: inherit; padding: 8px; background: var(--surface-page); color: inherit; border: 1px solid var(--border); border-radius: 6px; }
+.actions { align-items: center; margin-bottom: 8px; }
+.page { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 720px) {
+    .page { padding: 8px; }
+    table { min-width: 0 !important; font-size: 14px; }
+    thead { display: none; }
+    tr { display: flex; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--border); padding: 6px 0; }
+    td { border: 0; padding: 6px; }
+    td:nth-child(5)::before { content: 'CSV · '; }
+    td:nth-child(6)::before { content: 'CAN · '; }
 }
 </style>

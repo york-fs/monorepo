@@ -1,7 +1,7 @@
 /*
  * Overview page body (approved by Finn 17/11/2026):
  *   cards  cell voltage | pack current (both sensors) | hottest cell sensor
- *   strip  precharge state (+ FAULT tag), four relays, tractive voltage
+ *   strip  precharge state (+ FAULT tag), three relays, tractive voltage
  * The charger sits in the shared header (ui.c), not here.
  * Meaning is always carried by text as well as colour: stale values are grey
  * AND tagged "STALE", missing values read "--" AND "NO DATA".
@@ -17,7 +17,7 @@ lv_obj_t *s_volt_tag, *s_vmax, *s_vmin, *s_vspread, *s_vnote;
 lv_obj_t *s_cur_tag, *s_ipos, *s_ineg;
 lv_obj_t *s_temp_tag, *s_tmax, *s_tloc, *s_cover;
 lv_obj_t *s_pre_state, *s_pre_tag, *s_ts;
-lv_obj_t *s_relay[CM_RELAY_COUNT], *s_relay_name[CM_RELAY_COUNT], *s_relay_text[CM_RELAY_COUNT];
+lv_obj_t *s_relay[CM_CART_RELAY_COUNT], *s_relay_name[CM_CART_RELAY_COUNT], *s_relay_text[CM_CART_RELAY_COUNT];
 } // namespace
 
 void ui_overview_create(lv_obj_t *body) {
@@ -58,13 +58,12 @@ void ui_overview_create(lv_obj_t *body) {
     s_pre_state = ui_label(strip, 16, 36, &lv_font_montserrat_20, C_TEXT, "--");
     lv_obj_set_width(s_pre_state, 190);
     lv_label_set_long_mode(s_pre_state, LV_LABEL_LONG_DOT);
-    /* Screen order AIR+, AIR-, Precharge, Discharge (relay bit -> slot). */
-    constexpr unsigned slot_of[CM_RELAY_COUNT] = {3, 2, 0, 1};
-    for (unsigned r = 0; r < CM_RELAY_COUNT; r++) {
-        s_relay[r] = ui_box(strip, 212 + static_cast<int>(slot_of[r]) * 105, 10, 100, 60, C_CARD);
+    for (unsigned r = 0; r < CM_CART_RELAY_COUNT; r++) {
+        s_relay[r] = ui_box(strip, 212 + static_cast<int>(r) * 140, 10, 134, 60, C_CARD);
         lv_obj_set_style_radius(s_relay[r], 6, 0);
         ui_set_border(s_relay[r], C_BORDER, 2);
-        s_relay_name[r] = ui_label(s_relay[r], 0, 6, &lv_font_montserrat_16, C_MUTED, cm_pre_relay_name(r));
+        s_relay_name[r] =
+            ui_label(s_relay[r], 0, 6, &lv_font_montserrat_16, C_MUTED, cm_pre_relay_name(cm_cart_relays[r]));
         lv_obj_align(s_relay_name[r], LV_ALIGN_TOP_MID, 0, 6);
         s_relay_text[r] = ui_label(s_relay[r], 0, 30, &lv_font_montserrat_16, C_TEXT, "--");
         lv_obj_align(s_relay_text[r], LV_ALIGN_TOP_MID, 0, 30);
@@ -152,8 +151,8 @@ void ui_overview_update(const cm_model_t *m, uint32_t now) {
     ui_set_text(s_pre_state, p_have ? cm_pre_state_name(m->pre_state) : "--");
     ui_set_color(s_pre_state, p_live ? C_TEXT : C_STALE);
     const uint32_t ink = p_live ? C_TEXT : C_STALE;
-    for (unsigned r = 0; r < CM_RELAY_COUNT; r++) {
-        const bool closed = p_have && ((m->pre_relays >> r) & 1u);
+    for (unsigned r = 0; r < CM_CART_RELAY_COUNT; r++) {
+        const bool closed = p_have && ((m->pre_relays >> cm_cart_relays[r]) & 1u);
         ui_set_text(s_relay_text[r], !p_have ? "--" : closed ? "CLOSED" : "open");
         ui_set_border(s_relay[r], p_have ? ink : C_BORDER, 2);
         lv_obj_set_style_bg_color(s_relay[r], lv_color_hex(closed ? ink : C_CARD), 0);

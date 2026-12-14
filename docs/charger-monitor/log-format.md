@@ -46,7 +46,7 @@ Every line starts with a record type. Fields are comma separated, and nothing is
 - **Current:** `cur_q,hv_pos_ma,hv_neg_ma` (two sensors, signed mA, sign unconfirmed)
 - **Summary:** `sum_q,min_cell_mv,max_cell_mv,min_temp_c,max_temp_c` (BMS summary 0x202)
 - **Charge state:** `chg_q,chg_state` (0 CC, 1 CV, 2 Complete)
-- **Precharge:** `pre_q,pre_state,pre_relays,pre_flags,ts_v,pc_v`. Relay bits: 0 Discharge, 1 Precharge, 2 AIR+, 3 AIR-. States: 0 LED check, 1 Precheck, 2 Standby, 3 Precharge, 4 Precharge hold, 5 Active.
+- **Precharge:** `pre_q,pre_state,pre_relays,pre_flags,ts_v,pc_v`. Relay bits: 1 Precharge, 2 AIR+, 3 AIR-. Bit 0 in both fields is retained in raw logs and ignored by the cart displays. States: 0 LED check, 1 Precheck, 2 Standby, 3 Precharge, 4 Precharge hold, 5 Active.
 - **Elcon charger** (firmware 0.5.0 on; older files don't have these columns): `elc_q,elc_flags,elc_out_mv,elc_out_ma`. The charger's reported output, at its 0.1 V / 0.1 A resolution. Status bits: 0 Hardware failure, 1 Overtemperature, 2 Input voltage fault, 3 Battery not detected, 4 Communication timeout. Bits 0-2 are faults; 3-4 are normal while not charging.
 - **Then for each fitted segment X = A...E:**
   - `X_q,X_flags,X_balance,X_degraded`

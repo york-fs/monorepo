@@ -10,6 +10,9 @@
 #include <string.h>
 
 #define CAPACITY 86400u
+#define DETAIL_CAPACITY 7200u
+static detail_t *details;
+uint32_t detail_capacity(void) { return details ? DETAIL_CAPACITY : 0; }
 #define PAGE_RECORDS 4096u
 static history_sample_t *ring;
 static history_sample_t latest; /* link task owns this copy */
@@ -31,7 +34,7 @@ void history_reset(void)
 
 static uint32_t lower_bound(uint32_t second);
 
-static const history_sample_t *record(history_sample_t sample)
+static const history_sample_t *record(history_sample_t sample, const detail_t *detail)
 {
     if (seen && sample.uptime_ms < last_ms) history_reset();
     last_ms = sample.uptime_ms;
@@ -44,6 +47,7 @@ static const history_sample_t *record(history_sample_t sample)
     if (ring) {
         xSemaphoreTake(lock, portMAX_DELAY);
         if (head - tail == CAPACITY) tail++;
+        if (details) details[head % DETAIL_CAPACITY] = *detail;
         ring[head++ % CAPACITY] = sample;
         /* Large link outages can expire many rows at once. */
         if (second >= CAPACITY) tail = lower_bound(second - CAPACITY + 1);
@@ -55,8 +59,9 @@ static const history_sample_t *record(history_sample_t sample)
 const history_sample_t *history_snapshot(const char *json)
 {
     history_sample_t sample;
-    if (!history_decode(json, &sample)) return NULL;
-    return record(sample);
+    detail_t detail;
+    if (!history_decode(json, &sample, &detail)) return NULL;
+    return record(sample, &detail);
 }
 
 /* First absolute ring index whose uptime second is at least "second".
@@ -85,14 +90,75 @@ static bool parameter(const char *query, const char *name, uint32_t fallback, ui
     return true;
 }
 
+/* One fitted channel only. Read in short batches and never hold the ring
+ * mutex across socket writes. Missing samples retain their uptime. */
+static void serve_channel(httpd_req_t *req, uint32_t channel, uint32_t since, uint32_t expected)
+{
+    if (!details) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_sendstr(req, "No detail storage");
+        return;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const uint32_t gen = generation, end = head;
+    uint32_t i = since == UINT32_MAX ? tail : lower_bound(since + 1);
+    if (end - i > DETAIL_CAPACITY) i = end - DETAIL_CAPACITY;
+    const uint32_t newest = end > tail ? ring[(end - 1) % CAPACITY].uptime_ms / 1000 : 0;
+    if (newest >= DETAIL_CAPACITY) {
+        uint32_t first = lower_bound(newest - DETAIL_CAPACITY + 1);
+        if (i < first) i = first;
+    }
+    const uint32_t header[] = { 0x31444d43, gen, channel, end - i };
+    xSemaphoreGive(lock);
+    if (expected && gen != expected) {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_sendstr(req, "Monitor restarted");
+        return;
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (httpd_resp_send_chunk(req, (const char *)header, sizeof header) != ESP_OK) return;
+    const unsigned c = channel % CHANNELS;
+    static struct { uint32_t ms; int32_t value; uint8_t balance, replay; uint16_t session; } rows[128];
+    _Static_assert(sizeof rows[0] == 12, "CMD1 layout");
+    while (i < end) {
+        const uint32_t count = end - i < 128 ? end - i : 128;
+        xSemaphoreTake(lock, portMAX_DELAY);
+        bool valid = generation == gen && i >= tail && head - i <= DETAIL_CAPACITY;
+        for (unsigned k = 0; valid && k < count; ++k) {
+            const detail_t *d = &details[(i+k) % DETAIL_CAPACITY];
+            const history_sample_t *r = &ring[(i+k) % CAPACITY];
+            const uint16_t mask = r->balance[c / CM_PACK_CELLS];
+            rows[k].ms = r->uptime_ms;
+            rows[k].value = channel < CHANNELS ? (int32_t)d->mv[c] : d->temp[c];
+            rows[k].balance = mask == UINT16_MAX ? 2 : (mask >> (c % CM_PACK_CELLS)) & 1;
+            rows[k].replay = r->replay;
+            rows[k].session = r->recording == 3 ? r->session : 0;
+        }
+        xSemaphoreGive(lock);
+        if (!valid || httpd_resp_send_chunk(req, (const char *)rows, sizeof rows[0]*count) != ESP_OK) {
+            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+            return;
+        }
+        i += count;
+    }
+    httpd_resp_send_chunk(req, NULL, 0);
+}
+
 static void serve_page(httpd_req_t *req)
 {
     char query[128] = "";
-    uint32_t since, through, window, expected;
+    uint32_t since, through, window, expected, channel;
     if ((httpd_req_get_url_query_len(req) && httpd_req_get_url_query_str(req, query, sizeof query) != ESP_OK) ||
+        !parameter(query, "channel", UINT32_MAX, &channel) ||
+        (channel != UINT32_MAX && channel >= 2 * CHANNELS) ||
         !parameter(query, "since", UINT32_MAX, &since) || !parameter(query, "through", UINT32_MAX, &through) ||
         !parameter(query, "window", CAPACITY, &window) || !parameter(query, "g", 0, &expected)) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid history query");
+        return;
+    }
+    if (channel != UINT32_MAX) {
+        serve_channel(req, channel, since, expected);
         return;
     }
     /* No socket I/O under the producer lock. Pin the upper time across pages. */
@@ -178,6 +244,7 @@ void history_start(void)
             ring = NULL;
         }
     }
-    ESP_LOGW("history", "%u records, %u PSRAM bytes free", ring ? CAPACITY : 0,
+    if (ring) details = heap_caps_malloc(DETAIL_CAPACITY * sizeof(*details), MALLOC_CAP_SPIRAM);
+    ESP_LOGW("history", "%u records, %u detail records, %u PSRAM bytes free", history_capacity(), detail_capacity(),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
