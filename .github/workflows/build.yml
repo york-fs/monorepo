@@ -5,6 +5,11 @@ on:
       preset:
         required: true
         type: string
+      directory:
+        description: CMake project directory, e.g. fw-f103 or fw-u5g9
+        required: false
+        type: string
+        default: fw-f103
 jobs:
   build:
     name: Build
@@ -12,7 +17,7 @@ jobs:
     container: ghcr.io/york-fs/monorepo:master
     defaults:
       run:
-        working-directory: fw-f103
+        working-directory: ${{ inputs.directory }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,10 +39,16 @@ jobs:
         if: ${{ inputs.preset == 'host' }}
         run: cmake --build build --target test
 
+      - name: Check image
+        if: ${{ inputs.preset == 'release' && inputs.directory == 'fw-u5g9' }}
+        run: |
+          command -v python3 || (apt-get update && apt-get install -y python3)
+          python3 check_image.py build
+
       - name: Upload release artifacts
         if: ${{ inputs.preset == 'release' }}
         uses: actions/upload-artifact@v4
         with:
-          name: release
+          name: ${{ inputs.directory == 'fw-f103' && 'release' || format('release-{0}', inputs.directory) }}
           path: |
-            fw-f103/build/*.bin
+            ${{ inputs.directory }}/build/*.bin

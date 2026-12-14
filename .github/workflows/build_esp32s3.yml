@@ -1,0 +1,37 @@
+name: Build ESP32-S3
+on: [workflow_call]
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    defaults:
+      run:
+        shell: bash
+        working-directory: fw-esp32s3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build and embed the web app
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+          python3 embed_web.py
+
+      - name: Build
+        run: . "$IDF_PATH/export.sh" && idf.py build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-fw-esp32s3
+          path: |
+            fw-esp32s3/build/*.bin
+            fw-esp32s3/build/bootloader/bootloader.bin
+            fw-esp32s3/build/partition_table/partition-table.bin

@@ -5,14 +5,18 @@ concurrency:
   group: ci-${{github.actor}}-${{github.head_ref || github.run_number}}-${{github.ref}}-runner
   cancel-in-progress: true
 
-# In parallel, build and run the host tests, and check the formatting. If both succeed, build and upload the release
-# artifacts. Also build the Typst manual.
+# In parallel, build and run the host tests of each STM32 project, and check the formatting. If both succeed, build and
+# upload the release artifacts. Also build the ESP32-S3 firmware and the Typst manual.
 jobs:
   build-test:
     name: Build Host Tests
+    strategy:
+      matrix:
+        directory: [fw-f103, fw-u5g9]
     uses: ./.github/workflows/build.yml
     with:
       preset: host
+      directory: ${{ matrix.directory }}
 
   code-style:
     name: Code Style
@@ -21,9 +25,17 @@ jobs:
   build-release:
     name: Release Build
     needs: [build-test, code-style]
+    strategy:
+      matrix:
+        directory: [fw-f103, fw-u5g9]
     uses: ./.github/workflows/build.yml
     with:
       preset: release
+      directory: ${{ matrix.directory }}
+
+  build-esp32s3:
+    name: ESP32-S3 Build
+    uses: ./.github/workflows/build_esp32s3.yml
 
   manual:
     name: Build Typst Manual
