@@ -75,7 +75,7 @@ float fade_progress(uint32_t now_ms, uint32_t ms) {
 
 // Perceived brightness 0..1 -> backlight (light output ~ PWM duty, gamma 2.2).
 void set_brightness(float b) {
-    lcd_set_backlight_fraction(std::powf(b, 2.2f));
+    lcd_set_backlight_fraction(std::pow(b, 2.2f)); // float overload: powf
 }
 
 void finish() {
