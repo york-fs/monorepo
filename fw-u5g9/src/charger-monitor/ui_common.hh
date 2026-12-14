@@ -8,7 +8,7 @@
 #include "cm_model.h"
 #include "lvgl.h"
 
-/* Approved palette (17/11/2026), same tokens as esp32/web/src/style.css. */
+/* Approved palette (17/11/2026), same tokens as fw-esp32s3/web/src/style.css. */
 #define C_BG 0xF2F3F5
 #define C_CARD 0xFFFFFF
 #define C_UNKNOWN 0xE3E5E8

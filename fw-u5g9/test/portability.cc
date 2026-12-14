@@ -1,4 +1,4 @@
-// Link check for ROADMAP 3C: the common modules (HAL, display, input and
+// Portability link check: the common modules (HAL, display, input and
 // shared) must build and link with only a board, without any charger-monitor
 // header or source, FatFs, the ESP32 link or a scheduler. CMake links every
 // object of those libraries, so a hidden call into monitor code fails here.

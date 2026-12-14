@@ -60,6 +60,9 @@ target_include_directories(stm-base PUBLIC src)
 target_compile_definitions(stm-base PUBLIC STM32U5G9xx)
 target_link_options(stm-base PUBLIC "-T${linker}")
 
+# flash-<target> programs over SWD with STM32CubeProgrammer, as on the bench.
+find_program(STM32_PROGRAMMER NAMES STM32_Programmer_CLI)
+
 function(add_stm_executable target)
     add_executable(${target} system/startup_stm32u5g9xx.s ${ARGN})
     set_target_properties(${target} PROPERTIES SUFFIX .elf LINK_DEPENDS "${linker}")
@@ -72,6 +75,11 @@ function(add_stm_executable target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND arm-none-eabi-objcopy -O binary $<TARGET_FILE:${target}> ${target}.bin
         VERBATIM)
+    if(STM32_PROGRAMMER)
+        add_custom_target(flash-${target}
+            "${STM32_PROGRAMMER}" -c port=SWD mode=UR -d $<TARGET_FILE:${target}> -v -hardRst
+            DEPENDS ${target} USES_TERMINAL VERBATIM)
+    endif()
 endfunction()
 
 file(GLOB_RECURSE lvgl_sources CONFIGURE_DEPENDS third_party/lvgl/src/*.c)
@@ -102,7 +110,7 @@ target_link_libraries(input PRIVATE stm-base)
 add_stm_executable(charger-monitor ${sources} src/hal/sdmmc.cc)
 target_link_libraries(charger-monitor PRIVATE shared display input fatfs stm-base)
 
-# ROADMAP 3C: every object of the common libraries links against a stub board
+# Portability check: every object of the common libraries links against a stub board
 # alone, with no charger-monitor code. A hidden dependency fails this build.
 # Debug only: LTO and section GC drop unreferenced code before its undefined
 # references are reported, so the check would pass vacuously in Release.

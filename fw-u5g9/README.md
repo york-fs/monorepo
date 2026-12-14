@@ -5,8 +5,8 @@ The charger monitor runs a cooperative main loop. The board entry point is
 owns the model, FatFs, LVGL and the protocol. The USART1 and FDCAN1
 interrupts exchange data through bounded rings. A dashboard can provide its
 own `app_main()`, board functions and IRQ handlers and link FreeRTOS there.
-There is no dashboard executable yet. Behaviour, data formats and the bench
-procedure are in [docs/charger-monitor](../docs/charger-monitor/).
+There is no dashboard executable yet. Behaviour, data formats, flashing and
+the bench procedure are in [docs/charger-monitor](../docs/charger-monitor/).
 
 ## Build and test
 
@@ -24,6 +24,11 @@ cmake --build --preset release
 Each output directory contains `charger-monitor.elf`, `charger-monitor.map`
 and `charger-monitor.bin`. Release uses size optimisation and LTO. Windows
 serialises the LTO link to avoid a temporary-file race with GNU Make.
+
+To flash over SWD with STM32CubeProgrammer on the `PATH`, build the
+`flash-charger-monitor` target, e.g.
+`cmake --build build-release --target flash-charger-monitor`. See
+[flashing](../docs/charger-monitor/flashing.md).
 
 With a native C/C++20 compiler and GoogleTest (`libgtest-dev` on Ubuntu,
 `googletest` in Homebrew), run the host tests. Each test file is its own
