@@ -11,6 +11,7 @@ jobs:
   build-test:
     name: Build Host Tests
     strategy:
+      fail-fast: false
       matrix:
         directory: [fw-f103, fw-u5g9]
     uses: ./.github/workflows/build.yml
@@ -26,6 +27,7 @@ jobs:
     name: Release Build
     needs: [build-test, code-style]
     strategy:
+      fail-fast: false
       matrix:
         directory: [fw-f103, fw-u5g9]
     uses: ./.github/workflows/build.yml
