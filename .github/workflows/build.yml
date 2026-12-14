@@ -21,8 +21,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: true
+
+      # Only FreeRTOS: the firmware does not need the KiCad submodules.
+      - name: Checkout FreeRTOS
+        working-directory: .
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule update --init --depth 1 freertos
 
       - name: Configure CMake
         run: >-
