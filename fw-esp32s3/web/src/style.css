@@ -1,0 +1,75 @@
+/* Same palette and words as the LCD (stm32/App/ui_overview.c). Light only
+   until Finn decides on dark mode. */
+/* Latin subset only: the whole app is served from the ESP32's flash. */
+@font-face {
+    font-family: 'Inter Variable';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 900;
+    src: url('../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+:root {
+    --surface-page: #f2f3f5;
+    --surface-tile: #ffffff;
+    --surface-unknown: #e3e5e8;
+    --ink-primary: #16191d;
+    --ink-secondary: #3d434b;
+    --ink-muted: #5f6670;
+    --ink-stale: #8a9099;
+    --border: #d9dce1;
+    --blue: #1f5fbf; /* selection and interaction */
+    --amber: #a35f00; /* degraded readings */
+    --red: #c62828; /* BMS-reported faults */
+    --green: #2e7d32; /* device online (status dot only, always with a word) */
+    --font-sans: 'Inter Variable', system-ui, sans-serif;
+    --radius: 8px;
+
+    color-scheme: light;
+    font-family: var(--font-sans);
+    color: var(--ink-primary);
+    background: var(--surface-page);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--surface-page);
+}
+
+.num {
+    font-variant-numeric: tabular-nums;
+}
+
+.card {
+    background: var(--surface-tile);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    min-width: 0;
+}
+
+.card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    color: var(--ink-muted);
+    font-size: 15px;
+    margin-bottom: 8px;
+}
+
+.tag {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ink-stale);
+    white-space: nowrap;
+}
+
+.stale {
+    color: var(--ink-stale);
+}
