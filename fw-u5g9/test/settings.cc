@@ -9,7 +9,9 @@
 #include <cstring>
 
 /* Stands in for the linker symbol, which settings.cc declares const. */
-extern "C" uint8_t _settings_start[FLASH_PAGE_BYTES]{};
+extern "C" {
+uint8_t _settings_start[FLASH_PAGE_BYTES]{};
+}
 
 namespace {
 bool s_fail;

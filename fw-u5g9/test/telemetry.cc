@@ -14,8 +14,8 @@ TEST(Telemetry, WireAndDerived) {
     cm_frame_t f = {.id = 0x25103,
                     .ext = true,
                     .dlc = 8,
-                    .t_ms = UINT32_MAX - 100,
-                    .data = {0x0f, 0xa0, 0xff, 0xff, 0x0f, 0xaa, 0x0f, 0xab}};
+                    .data = {0x0f, 0xa0, 0xff, 0xff, 0x0f, 0xaa, 0x0f, 0xab},
+                    .t_ms = UINT32_MAX - 100};
     ASSERT_TRUE(cm_model_apply(&model, &f));
     ASSERT_TRUE(a->cell_mv[0] == 4000 && a->cell_mv[1] == CM_MV_NONE);
     ASSERT_TRUE(cm_quality(&a->volt_rx[0], 1399, CM_TIMEOUT_SEGMENT_MS) == CM_Q_FRESH);
@@ -31,11 +31,13 @@ TEST(Telemetry, WireAndDerived) {
     ASSERT_TRUE(!cm_model_apply(&model, &f));
     ASSERT_TRUE(model.frames_bad_len == 1 && model.frames_std_id == 1);
 
-    f = (cm_frame_t){.id = 0x18ff50e5, .ext = true, .dlc = 5, .t_ms = 1400, .data = {0x0b, 0x51, 0, 24, 0xe1}};
+    f = cm_frame_t{.id = 0x18ff50e5, .ext = true, .dlc = 5, .data = {0x0b, 0x51, 0, 24, 0xe1}, .t_ms = 1400};
     ASSERT_TRUE(cm_model_apply(&model, &f));
     ASSERT_TRUE(model.elcon_out_dv == 2897 && model.elcon_out_da == 24 && model.elcon_flags == 1);
     ASSERT_TRUE(cm_crc32("123456789", 9) == 0xcbf43926u);
-    cm_wire_status_t status = {.can_bitrate = 250000, .replay = true};
+    cm_wire_status_t status{};
+    status.can_bitrate = 250000;
+    status.replay = true;
     char line[3072] = {0}, prefix[13];
     const size_t n = cm_wire_snapshot(&model, 1400, &status, line, sizeof line);
     ASSERT_TRUE(n > 12 && n < sizeof line && line[n - 1] == '\n');
