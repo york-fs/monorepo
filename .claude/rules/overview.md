@@ -7,6 +7,9 @@ growing.
 ## Layout
 
 - `fw-f103/` - STM32F103 firmware. Self-contained CMake project (presets, build dirs, toolchain file).
+- `fw-u5g9/` - STM32U5G9 platform and the charger monitor, the same kind of CMake project. See `fw-u5g9.md`.
+- `fw-esp32s3/` - ESP-IDF firmware and Vue web app for the charger monitor's ESP32-S3. See `fw-esp32s3.md`.
+- `shared/charger-monitor/` - C model, wire format and file protocol built into both monitor MCUs.
   - `src/` - firmware, one directory per board plus shared code (see below).
   - `system/` - CMSIS headers, startup code and linker script for the STM32F103C8.
   - `test/` - GTest unit tests for platform-independent code, built with the `host` preset.
@@ -18,7 +21,7 @@ growing.
 
 ## Boards and executables
 
-Every board uses an STM32F103C8 (Cortex-M3) running FreeRTOS. Each CMake executable matches a board:
+Every car board uses an STM32F103C8 (Cortex-M3) running FreeRTOS. Each `fw-f103` executable matches a board:
 
 | Executable    | Source (in `fw-f103/`) | Role |
 |---------------|------------------------|------|
@@ -28,6 +31,10 @@ Every board uses an STM32F103C8 (Cortex-M3) running FreeRTOS. Each CMake executa
 | `front`       | `src/front/`           | Front distribution. APPS (throttle map, calibration), dashboard TS/RTD buttons and LEDs, RTD horn, front shutdown samples, front LVS fuse sampling. |
 | `rear`        | `src/rear/`            | Rear distribution and overall car logic. Decides TS/RTD activation, commands the inverter, samples rear shutdown/fuses via an I2C GPIO expander, sends radio telemetry. |
 | `charger`     | `src/charger/`         | `kicad/charge-tester` bench board, not on the car. CC/CV setpoints commanded over CAN. |
+
+The charger cart also carries the charger monitor: an STM32U5G9 with an 800x480 LCD and SD logging (`fw-u5g9`,
+executable `charger-monitor`) and an ESP32-S3 serving a web app over Wi-Fi (`fw-esp32s3`). It only listens to the cart
+bus and is not part of charge control.
 
 ## Car-level behaviour
 

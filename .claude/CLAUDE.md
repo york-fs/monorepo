@@ -2,7 +2,8 @@
 
 To use the ARM compiler, "/opt/arm-gnu/bin" needs to be added to PATH. The firmware can then be built with
 "cmake --build fw-f103/build-release". Host unit tests are built with "cmake --build fw-f103/build-host" and run with
-"./fw-f103/build-host/tests".
+"./fw-f103/build-host/tests". `fw-u5g9/` uses the same presets; its host tests run with
+"ctest --test-dir fw-u5g9/build-host". `fw-esp32s3/` builds with ESP-IDF v6.1 (see its README).
 
 Further project notes live in `rules/`.
 

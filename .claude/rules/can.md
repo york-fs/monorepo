@@ -1,6 +1,7 @@
 ---
 paths:
   - "fw-f103/src/**"
+  - "shared/charger-monitor/**"
   - "dashboard/**"
   - "docs/can/**"
 ---
@@ -27,3 +28,5 @@ Messages from different nodes can reuse packet IDs. Send with `hal::can::transmi
 `node_status` messages (0x100-0x102) carry CAN stats, uptime and MCU temperature from most nodes.
 
 Changing a message layout affects every receiver, the radio telemetry and the dashboard. Update all of them together.
+- The charger monitor decodes the BMS, precharge and Elcon messages in `shared/charger-monitor/cm_model.c`. Update it
+  (and its host tests) when one of those layouts changes.

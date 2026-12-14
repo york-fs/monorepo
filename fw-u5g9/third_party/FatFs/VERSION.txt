@@ -1,0 +1,1 @@
+FatFs R0.15a from http://elm-chan.org/fsw/ff/arc/ff15a.zip (source/ff.c, ff.h, ffunicode.c, diskio.h). ffconf.h and diskio.c are ours (App/).

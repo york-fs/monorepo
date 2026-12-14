@@ -1,0 +1,370 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { Line } from 'vue-chartjs'
+import {
+    Chart as ChartJS,
+    Filler,
+    Interaction,
+    LinearScale,
+    LineElement,
+    PointElement,
+    Tooltip,
+    type ChartData,
+    type ChartOptions,
+    type InteractionItem,
+    type InteractionModeFunction,
+    type Plugin,
+} from 'chart.js'
+import zoomPlugin from 'chartjs-plugin-zoom'
+import { decimate, type Point } from './log'
+
+declare module 'chart.js' {
+    interface InteractionModeMap {
+        cmTime: InteractionModeFunction
+    }
+}
+
+/**
+ * Hover reads, for each trace, the latest drawn point at or before the
+ * pointer's time, the same rule as the cursor. Chart.js's 'index' mode would
+ * pair points by array position, which differs between decimated traces.
+ * A gap (null) shows nothing rather than an older value, and neither does
+ * the time after a trace's last point (an incomplete session, a sensor that
+ * stopped): past the last point plus one gap allowance there is no reading.
+ */
+const GAP_S = 2.5
+Interaction.modes.cmTime = (chart, e) => {
+    const a = chart.chartArea
+    const x = chart.scales.x
+    if (!x || e.x === null || e.x < a.left || e.x > a.right) return []
+    const t = x.getValueForPixel(e.x) ?? 0
+    // Drawn points are min/max per pixel bucket, so allow at least two buckets.
+    const allowance = Math.max(GAP_S, (2 * (x.max - x.min)) / Math.max(1, a.right - a.left))
+    const items: InteractionItem[] = []
+    chart.data.datasets.forEach((ds, i) => {
+        const pts = ds.data as unknown as Point[]
+        let lo = 0
+        let hi = pts.length - 1
+        let k = -1
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1
+            if (pts[mid]!.x <= t) {
+                k = mid
+                lo = mid + 1
+            } else hi = mid - 1
+        }
+        const el = chart.getDatasetMeta(i).data[k]
+        if (k === pts.length - 1 && t - pts[k]!.x > allowance) return
+        if (k >= 0 && pts[k]!.y !== null && el) items.push({ element: el, datasetIndex: i, index: k })
+    })
+    return items
+}
+
+ChartJS.register(LineElement, PointElement, LinearScale, Tooltip, Filler, zoomPlugin)
+
+export interface Trace {
+    label: string
+    points: Point[]
+    color: string
+    dash?: number[]
+    width?: number
+    /** Shade down to the previous trace (envelope), or to zero. */
+    fill?: 'previous' | 'zero'
+    fillColor?: string
+}
+export interface Marker {
+    x: number // s
+    kind: 'mark' | 'fault' | 'clear' | 'charge'
+    /** Short tag drawn on a Mark, e.g. "M1". */
+    label?: string
+}
+
+const props = defineProps<{
+    traces: Trace[]
+    range: { min: number; max: number }
+    cursor: number
+    markers: Marker[]
+    yLabel: string
+    yDecimals: number
+    unit: string
+    height: number
+    yMin?: number
+    /**
+     * Smallest y range shown. Without it the axis autoscales to sensor noise
+     * (a few mV or tens of mA) and a steady value looks like it's swinging.
+     */
+    minSpan?: number
+    /** Name of the time axis; the tick format is appended, e.g. "(h:mm)". */
+    xTitle?: string
+    /** Hide the time labels (a chart stacked directly above another). */
+    hideX?: boolean
+    /** Fixed window (an overview chart): no zoom, pan or cursor, so the wheel scrolls the page. */
+    noZoom?: boolean
+}>()
+const emit = defineEmits<{ cursor: [x: number]; range: [min: number, max: number] }>()
+
+const chartRef = shallowRef<{ chart: ChartJS<'line'> } | null>(null)
+const box = ref<HTMLDivElement | null>(null)
+const width = ref(800)
+let ro: ResizeObserver | null = null
+onMounted(() => {
+    ro = new ResizeObserver(() => (width.value = box.value?.clientWidth ?? 800))
+    if (box.value) ro.observe(box.value)
+})
+onBeforeUnmount(() => ro?.disconnect())
+
+const css = getComputedStyle(document.documentElement)
+const tok = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
+const INK = tok('--ink-primary', '#16191d')
+const BLUE = tok('--blue', '#1f5fbf')
+const RED = tok('--red', '#c62828')
+const MUTED = tok('--ink-muted', '#5f6670')
+const GRID = '#eceef1'
+const FONT = tok('--font-sans', 'sans-serif')
+// Axis and tooltip text in the app's font, not Chart.js's default Arial.
+ChartJS.defaults.font.family = FONT
+ChartJS.defaults.font.size = 12
+const Y_AXIS_WIDTH = 72
+
+// Marks are dark with a tag so they can't be mistaken for the blue cursor.
+const MARK_STYLE: Record<Marker['kind'], { color: string; dash: number[] }> = {
+    mark: { color: INK, dash: [] },
+    fault: { color: RED, dash: [] },
+    clear: { color: RED, dash: [3, 3] },
+    charge: { color: MUTED, dash: [6, 4] },
+}
+
+/* ---- time axis: round steps (1, 2, 5, 10, 15, 30 s; 1, 2, 5, 10, 15, 30 min; 1, 2, 3, 6, 12 h) ---- */
+const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400]
+const step = computed(() => {
+    const span = Math.max(1, props.range.max - props.range.min)
+    const maxTicks = Math.max(3, Math.min(10, Math.floor((width.value - Y_AXIS_WIDTH) / 90)))
+    return STEPS.find((s) => span / s <= maxTicks) ?? 86400 * Math.ceil(span / maxTicks / 86400)
+})
+/** h:mm:ss style formats, fixed for the whole axis so labels never change shape mid-axis. */
+const timeFormat = computed(() => (props.range.max < 3600 ? 'm:ss' : step.value >= 60 ? 'h:mm' : 'h:mm:ss'))
+const pad = (n: number) => String(n).padStart(2, '0')
+function fmtTime(seconds: number) {
+    const s = Math.max(0, Math.round(seconds))
+    const h = Math.floor(s / 3600)
+    const m = Math.floor((s % 3600) / 60)
+    const sec = s % 60
+    if (timeFormat.value === 'm:ss') return `${m}:${pad(sec)}`
+    if (timeFormat.value === 'h:mm') return `${h}:${pad(m)}`
+    return `${h}:${pad(m)}:${pad(sec)}`
+}
+/** Tooltip time, always to the second. */
+function fmtExact(seconds: number) {
+    const s = Math.max(0, Math.floor(seconds))
+    const h = Math.floor(s / 3600)
+    return h ? `${h}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`
+}
+
+/** Event markers and the shared cursor, drawn over the plot. */
+const overlay: Plugin<'line'> = {
+    id: 'cmOverlay',
+    afterDatasetsDraw(chart) {
+        const { ctx, chartArea: a, scales } = chart
+        const x = scales.x
+        if (!x) return
+        ctx.save()
+        for (const m of props.markers) {
+            const px = x.getPixelForValue(m.x)
+            if (px < a.left || px > a.right) continue
+            const s = MARK_STYLE[m.kind]
+            ctx.strokeStyle = s.color
+            ctx.setLineDash(s.dash)
+            ctx.lineWidth = 1.5
+            ctx.beginPath()
+            ctx.moveTo(px, a.top)
+            ctx.lineTo(px, a.bottom)
+            ctx.stroke()
+        }
+        const cx = x.getPixelForValue(props.cursor)
+        if (cx >= a.left && cx <= a.right) {
+            ctx.setLineDash([])
+            ctx.strokeStyle = BLUE
+            ctx.lineWidth = 2
+            ctx.beginPath()
+            ctx.moveTo(cx, a.top)
+            ctx.lineTo(cx, a.bottom)
+            ctx.stroke()
+            ctx.fillStyle = BLUE
+            ctx.beginPath()
+            ctx.moveTo(cx - 6, a.top - 1)
+            ctx.lineTo(cx + 6, a.top - 1)
+            ctx.lineTo(cx, a.top + 7)
+            ctx.fill()
+        }
+        // Mark tags last, so the cursor never hides one.
+        ctx.font = `600 11px ${FONT}`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        for (const m of props.markers) {
+            const px = x.getPixelForValue(m.x)
+            if (m.kind !== 'mark' || px < a.left || px > a.right) continue
+            const text = m.label ?? 'Mark'
+            const w = ctx.measureText(text).width + 8
+            ctx.fillStyle = MARK_STYLE.mark.color
+            ctx.fillRect(px - w / 2, a.top, w, 15)
+            ctx.fillStyle = '#fff'
+            ctx.fillText(text, px, a.top + 8)
+        }
+        ctx.restore()
+    },
+}
+const plugins = [overlay]
+
+const data = computed<ChartData<'line'>>(() => {
+    const buckets = Math.max(100, Math.round(width.value))
+    return {
+        datasets: props.traces.map((t, i) => ({
+            label: t.label,
+            data: decimate(t.points, props.range.min, props.range.max, buckets) as never,
+            borderColor: t.color,
+            borderWidth: t.width ?? 2,
+            borderDash: t.dash,
+            fill: t.fill === 'previous' ? (i > 0 ? '-1' : false) : t.fill === 'zero' ? 'origin' : false,
+            backgroundColor: t.fillColor ?? 'transparent',
+            pointHoverRadius: 4,
+            pointHoverBackgroundColor: t.color,
+            spanGaps: false,
+        })),
+    }
+})
+
+const options = computed<ChartOptions<'line'>>(() => ({
+    animation: false,
+    maintainAspectRatio: false,
+    parsing: false,
+    normalized: true,
+    elements: { point: { radius: 0, hitRadius: 4 } },
+    interaction: { mode: 'cmTime', intersect: false },
+    layout: { padding: { top: 10, right: 8 } },
+    scales: {
+        x: {
+            type: 'linear',
+            min: props.range.min,
+            max: props.range.max,
+            // Ticks on round times only (not the window edges), so 10 min
+            // reads 0:00, 2:00, 4:00 rather than 0:06, 1:40, 3:20.
+            afterBuildTicks: (axis) => {
+                const out: { value: number }[] = []
+                for (let v = Math.ceil(axis.min / step.value) * step.value; v <= axis.max; v += step.value) out.push({ value: v })
+                axis.ticks = out
+            },
+            ticks: { display: !props.hideX, callback: (v) => fmtTime(Number(v)), maxRotation: 0, color: MUTED },
+            title: { display: !props.hideX && !!props.xTitle, text: `${props.xTitle} (${timeFormat.value})`, color: MUTED },
+            grid: { color: GRID },
+        },
+        y: {
+            min: props.yMin,
+            afterDataLimits: (axis) => {
+                const span = props.minSpan
+                if (!span || !Number.isFinite(axis.min) || !Number.isFinite(axis.max) || axis.max - axis.min >= span) return
+                let lo = (axis.min + axis.max - span) / 2
+                if (props.yMin !== undefined) lo = Math.max(props.yMin, lo)
+                axis.min = lo
+                axis.max = lo + span
+            },
+            // Same axis width on every chart, so the plots, markers and the
+            // cursor line up vertically across the page.
+            afterFit: (axis) => {
+                axis.width = Y_AXIS_WIDTH
+            },
+            title: { display: true, text: props.yLabel, color: MUTED },
+            ticks: {
+                color: MUTED,
+                // Only as many decimals as the tick step needs (4.2 / 4.25 / 4.255), up to yDecimals.
+                callback: (v, _i, ticks) => {
+                    const st = ticks.length > 1 ? Math.abs(ticks[1]!.value - ticks[0]!.value) : 1
+                    const d = Math.min(props.yDecimals, Math.max(0, Math.ceil(-Math.log10(st) - 1e-9)))
+                    return Number(v).toFixed(d)
+                },
+            },
+            grid: { color: GRID },
+        },
+    },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            callbacks: {
+                // Decimated traces keep different points, so each value can come
+                // from a slightly different time: the title is the newest, and a
+                // value from another second says when it is from.
+                title: (items) => fmtExact(Math.max(...items.map((i) => i.parsed.x ?? 0))),
+                label: (item) => {
+                    const newest = Math.max(...(item.chart.tooltip?.dataPoints ?? [item]).map((i) => i.parsed.x ?? 0))
+                    const when = Math.floor(newest) - Math.floor(item.parsed.x ?? 0) >= 1 ? ` (at ${fmtExact(item.parsed.x ?? 0)})` : ''
+                    return `${item.dataset.label}: ${item.parsed.y === null ? '--' : item.parsed.y.toFixed(props.yDecimals)} ${props.unit}${when}`
+                },
+            },
+        },
+        zoom: {
+            pan: { enabled: !props.noZoom, mode: 'x', modifierKey: 'shift', onPanComplete: ({ chart }) => emitRange(chart) },
+            zoom: {
+                wheel: { enabled: !props.noZoom },
+                pinch: { enabled: !props.noZoom },
+                mode: 'x',
+                onZoomComplete: ({ chart }) => emitRange(chart),
+            },
+            limits: { x: { minRange: 5 } },
+        },
+    },
+}))
+
+function emitRange(chart: ChartJS) {
+    const x = chart.scales.x
+    if (x) emit('range', x.min, x.max)
+}
+
+// Click or drag (without Shift) moves the shared cursor. One finger only: a
+// second touch is a pinch zoom, and a cancelled pointer (the browser took the
+// gesture for scrolling) must not leave the drag stuck on.
+let dragging = false
+const touches = new Set<number>()
+function cursorFrom(ev: PointerEvent) {
+    const chart = chartRef.value?.chart
+    const x = chart?.scales.x
+    if (!chart || !x) return
+    const rect = chart.canvas.getBoundingClientRect()
+    const px = ev.clientX - rect.left
+    if (px < chart.chartArea.left || px > chart.chartArea.right) return
+    emit('cursor', Math.min(props.range.max, Math.max(props.range.min, x.getValueForPixel(px) ?? 0)))
+}
+function down(ev: PointerEvent) {
+    touches.add(ev.pointerId)
+    if (touches.size > 1) {
+        dragging = false // pinch: leave the cursor where it was
+        return
+    }
+    if (props.noZoom || ev.shiftKey || ev.button !== 0 || !ev.isPrimary) return
+    dragging = true
+    ;(ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId)
+    cursorFrom(ev)
+}
+function move(ev: PointerEvent) {
+    if (dragging && ev.isPrimary && touches.size <= 1) cursorFrom(ev)
+}
+function up(ev: PointerEvent) {
+    touches.delete(ev.pointerId)
+    dragging = false
+}
+</script>
+
+<template>
+    <div ref="box" class="plot" :class="{ fixed: noZoom }" :style="{ height: `${height}px` }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up">
+        <Line ref="chartRef" :data="data" :options="options" :plugins="plugins" />
+    </div>
+</template>
+
+<style scoped>
+.plot {
+    position: relative;
+    touch-action: pan-y;
+    cursor: crosshair;
+}
+.plot.fixed {
+    cursor: default;
+}
+</style>
