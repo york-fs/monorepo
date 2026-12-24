@@ -58,6 +58,8 @@ From `fw-esp32s3/`, with `PORT` the board's USB port (`COMn` on Windows,
 `idf.py flash` writes the bootloader, the partition table and the app. CI
 keeps them as the `release-fw-esp32s3` artifact.
 
+- `sdkconfig` is generated once from `sdkconfig.defaults`. Delete it after
+  the defaults change, or the new settings are not used.
 - If the port does not appear (a blank chip, or firmware that crashes before
   USB starts), hold BOOT while pressing RESET, release BOOT, and flash again.
   Press RESET afterwards.

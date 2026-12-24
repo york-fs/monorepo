@@ -10,6 +10,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "link.h"
+#include "web.h"
 #include "cm_file_protocol.h"
 #include "mbedtls/base64.h"
 
@@ -23,19 +24,18 @@ static QueueHandle_t s_downloads; /* async requests for the worker */
 
 void files_on_reply(const char *line, size_t len)
 {
-    if (!s_replies || len >= sizeof response)
-        return;
+    if (len >= sizeof response || uxSemaphoreGetCount(s_txn))
+        return; /* nobody is waiting: the PC asked over USB */
     xMessageBufferSend(s_replies, line, len + 1, pdMS_TO_TICKS(50)); /* includes NUL */
 }
 
+/* The line starts with a newline: the first byte of a burst can arrive damaged
+ * at the STM32, which then drops that line. This way it is an empty one. */
 static void request(const char *line)
 {
     while (xMessageBufferReceive(s_replies, response, sizeof response, 0)) {
         /* Discard late replies to an earlier request. */
     }
-    /* Leading newline: the first byte of a burst can arrive damaged at the
-     * STM32, which then drops that line; this way it only spoils an empty one. */
-    link_send_to_stm32("\n", 1);
     link_send_to_stm32(line, strlen(line));
 }
 
@@ -65,9 +65,9 @@ static page_result_t list_page(unsigned long start, bool legacy, char *json, siz
 {
     char q[32];
     if (legacy)
-        snprintf(q, sizeof q, "Q1,LIST\n");
+        snprintf(q, sizeof q, "\nQ1,LIST\n");
     else
-        snprintf(q, sizeof q, "Q1,LIST,%lu\n", start);
+        snprintf(q, sizeof q, "\nQ1,LIST,%lu\n", start);
     request(q);
     unsigned long got = 0;
     *n = 0;
@@ -166,38 +166,37 @@ static void list_worker(void *arg)
     httpd_req_t *req;
     for (;;) {
         if (!xQueueReceive(s_lists, &req, portMAX_DELAY)) continue;
-        if (send_list(req) != ESP_OK)
-            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
-        httpd_req_async_handler_complete(req);
+        web_finish(req, send_list(req) == ESP_OK);
     }
 }
 
 esp_err_t files_list_handler(httpd_req_t *req)
 {
-    httpd_req_t *copy;
-    if (httpd_req_async_handler_begin(req, &copy) != ESP_OK)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "busy");
-    if (!xQueueSend(s_lists, &copy, 0)) {
-        httpd_resp_send_err(copy, HTTPD_500_INTERNAL_SERVER_ERROR, "busy");
-        httpd_req_async_handler_complete(copy);
-    }
-    return ESP_OK;
+    return web_defer(req, s_lists);
 }
 
-static int read_reply(const char *name, unsigned long offset, uint8_t *out, bool *busy)
+/* Bytes read, or one of these. */
+enum { READ_FAILED = -1, READ_BUSY = -2, READ_NOFILE = -3 };
+
+static int read_reply(const char *name, unsigned long offset, uint8_t *out)
 {
-    if (!xMessageBufferReceive(s_replies, response, sizeof response, REPLY_WAIT)) return -1;
-    if (strncmp(response, "E1,BUSY", 7) == 0) *busy = true;
     char rname[16];
     unsigned long roff, len, crc;
-    int pos = 0;
-    if (sscanf(response, "D1,%12[^,],%lu,%lu,%8lx,%n", rname, &roff, &len, &crc, &pos) != 4 || !pos ||
-        strcmp(rname, name) != 0 || roff != offset || len > CM_FILE_MAX_BYTES)
-        return -1;
+    int pos;
+    do {
+        if (!xMessageBufferReceive(s_replies, response, sizeof response, REPLY_WAIT)) return READ_FAILED;
+        if (strncmp(response, "E1,BUSY", 7) == 0) return READ_BUSY;
+        if (strncmp(response, "E1,NOFILE", 9) == 0) return READ_NOFILE;
+        if (strncmp(response, "E1,", 3) == 0) return READ_FAILED;
+        /* Anything else is the late answer to a request that timed out: skip it.
+         * Counting it as this one's would leave every later read one behind. */
+        pos = 0;
+    } while (sscanf(response, "D1,%12[^,],%lu,%lu,%8lx,%n", rname, &roff, &len, &crc, &pos) != 4 || !pos ||
+             strcmp(rname, name) != 0 || roff != offset);
     size_t got = 0;
     const char *b64 = response + pos;
     if (mbedtls_base64_decode(out, CM_FILE_MAX_BYTES, &got, (const unsigned char *)b64, strlen(b64)) != 0 ||
-        got != len || link_crc32(out, got) != crc) return -1;
+        got != len || link_crc32(out, got) != crc) return READ_FAILED;
     return (int)got;
 }
 
@@ -205,28 +204,27 @@ static int read_reply(const char *name, unsigned long offset, uint8_t *out, bool
  * the second while the first drains over UART. Two replies fit the 16 KiB
  * TX ring with space for telemetry. Drain both even on a short read/error.
  * Retry one block at a time on an older peer or a damaged exchange. */
-static int fetch_chunk_locked(const char *name, unsigned long offset, uint8_t *out, bool *busy, bool *pair)
+static int fetch_chunk(const char *name, unsigned long offset, uint8_t *out, bool *pair)
 {
     char q[96];
-    int n = -1;
+    int n = READ_FAILED;
     xSemaphoreTake(s_txn, portMAX_DELAY);
-    for (int t = 0; t < TRIES && !*busy; ++t) {
-        int used = snprintf(q, sizeof q, "Q1,READ,%s,%lu,%u\n", name, offset, CM_FILE_MAX_BYTES);
+    for (int t = 0; t < TRIES && n == READ_FAILED; ++t) {
+        int used = snprintf(q, sizeof q, "\nQ1,READ,%s,%lu,%u\n", name, offset, CM_FILE_MAX_BYTES);
         if (*pair)
             snprintf(q + used, sizeof q - used, "Q1,READ,%s,%lu,%u\n", name, offset + CM_FILE_MAX_BYTES, CM_FILE_MAX_BYTES);
         request(q);
-        n = read_reply(name, offset, out, busy);
+        n = read_reply(name, offset, out);
         if (*pair) {
-            int next = read_reply(name, offset + CM_FILE_MAX_BYTES, out + CM_FILE_MAX_BYTES, busy);
+            int next = read_reply(name, offset + CM_FILE_MAX_BYTES, out + CM_FILE_MAX_BYTES);
             if (n == CM_FILE_MAX_BYTES && next >= 0) {
                 n += next;
                 *pair = next == CM_FILE_MAX_BYTES;
             } else *pair = false;
         } else if (offset == 0 && n == CM_FILE_MAX_BYTES) *pair = true;
-        if (n >= 0) break;
     }
     xSemaphoreGive(s_txn);
-    return *busy ? -1 : n;
+    return n;
 }
 
 static void download_worker(void *arg)
@@ -238,12 +236,14 @@ static void download_worker(void *arg)
         if (xQueueReceive(s_downloads, &req, portMAX_DELAY) != pdTRUE)
             continue;
         const char *name = strrchr(req->uri, '/') + 1;
-        bool busy = false, ok = true, pair = false;
+        bool ok = true, pair = false;
         unsigned long offset = 0;
-        int n = fetch_chunk_locked(name, 0, chunk, &busy, &pair);
+        int n = fetch_chunk(name, 0, chunk, &pair);
         if (n < 0) {
-            httpd_resp_send_err(req, busy ? HTTPD_400_BAD_REQUEST : HTTPD_404_NOT_FOUND,
-                                busy ? "Session still recording: download it once it closes" : "Could not read file");
+            httpd_resp_set_status(req, n == READ_NOFILE ? "404 Not Found" : "503 Service Unavailable");
+            httpd_resp_sendstr(req, n == READ_BUSY     ? "Session still recording: download it once it closes"
+                                    : n == READ_NOFILE ? "No such session file"
+                                                       : "The monitor could not read the file. Try again.");
         } else {
             char disp[64];
             snprintf(disp, sizeof disp, "attachment; filename=\"%s\"", name);
@@ -255,14 +255,11 @@ static void download_worker(void *arg)
                     break;
                 }
                 offset += (unsigned long)n;
-                n = fetch_chunk_locked(name, offset, chunk, &busy, &pair);
+                n = fetch_chunk(name, offset, chunk, &pair);
             }
-            if (ok && n == 0)
-                httpd_resp_send_chunk(req, NULL, 0); /* complete */
-            else
-                httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+            ok = ok && n == 0 && httpd_resp_send_chunk(req, NULL, 0) == ESP_OK;
         }
-        httpd_req_async_handler_complete(req);
+        web_finish(req, ok);
     }
 }
 
@@ -271,14 +268,7 @@ esp_err_t files_download_handler(httpd_req_t *req)
     const char *name = strrchr(req->uri, '/');
     if (!name || !valid_name(name + 1))
         return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "No such session file");
-    httpd_req_t *copy = NULL;
-    if (httpd_req_async_handler_begin(req, &copy) != ESP_OK)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "async");
-    if (xQueueSend(s_downloads, &copy, 0) != pdTRUE) {
-        httpd_resp_send_err(copy, HTTPD_500_INTERNAL_SERVER_ERROR, "Another download is in progress");
-        httpd_req_async_handler_complete(copy);
-    }
-    return ESP_OK;
+    return web_defer(req, s_downloads);
 }
 
 void files_start(void)

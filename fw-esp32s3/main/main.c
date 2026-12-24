@@ -12,12 +12,12 @@
 
 void app_main(void)
 {
-    esp_err_t err = nvs_flash_init(); /* Wi-Fi driver needs NVS */
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    /* The Wi-Fi driver needs NVS. Nothing of ours is in it, so a damaged
+     * partition is erased rather than left to stop every boot. */
+    if (nvs_flash_init() != ESP_OK) {
         ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
+        ESP_ERROR_CHECK(nvs_flash_init());
     }
-    ESP_ERROR_CHECK(err);
 
     wifi_ap_start(); /* brings up the network stack: must come before the web server */
     files_start();

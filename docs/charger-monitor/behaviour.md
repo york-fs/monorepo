@@ -81,6 +81,7 @@ The data formats are in [log-format.md](log-format.md) and
 
 - Hotspot `yfscharger`, password `formulastudent`, app at
   http://192.168.4.1. No captive portal.
+- A client that falls behind misses snapshots; the others are not held up.
 - Downloads are byte-identical to the card and never stall the live feed.
   The session being recorded cannot be downloaded until it closes.
 - Live, Pack and Live graphs pages, plus the session history viewer. Graphs

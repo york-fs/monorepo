@@ -1,4 +1,5 @@
 #include "history.h"
+#include "web.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "esp_log.h"
@@ -14,6 +15,7 @@
 static detail_t *details;
 uint32_t detail_capacity(void) { return details ? DETAIL_CAPACITY : 0; }
 #define PAGE_RECORDS 4096u
+#define SLACK 5u /* skip the oldest rows, which could expire before they are read */
 static history_sample_t *ring;
 static history_sample_t latest; /* link task owns this copy */
 static bool seen;
@@ -92,17 +94,16 @@ static bool parameter(const char *query, const char *name, uint32_t fallback, ui
 
 /* One fitted channel only. Read in short batches and never hold the ring
  * mutex across socket writes. Missing samples retain their uptime. */
-static void serve_channel(httpd_req_t *req, uint32_t channel, uint32_t since, uint32_t expected)
+static bool serve_channel(httpd_req_t *req, uint32_t channel, uint32_t since, uint32_t expected)
 {
     if (!details) {
         httpd_resp_set_status(req, "503 Service Unavailable");
-        httpd_resp_sendstr(req, "No detail storage");
-        return;
+        return httpd_resp_sendstr(req, "No detail storage") == ESP_OK;
     }
     xSemaphoreTake(lock, portMAX_DELAY);
     const uint32_t gen = generation, end = head;
     uint32_t i = since == UINT32_MAX ? tail : lower_bound(since + 1);
-    if (end - i > DETAIL_CAPACITY) i = end - DETAIL_CAPACITY;
+    if (end - i > DETAIL_CAPACITY - SLACK) i = end - (DETAIL_CAPACITY - SLACK);
     const uint32_t newest = end > tail ? ring[(end - 1) % CAPACITY].uptime_ms / 1000 : 0;
     if (newest >= DETAIL_CAPACITY) {
         uint32_t first = lower_bound(newest - DETAIL_CAPACITY + 1);
@@ -112,12 +113,11 @@ static void serve_channel(httpd_req_t *req, uint32_t channel, uint32_t since, ui
     xSemaphoreGive(lock);
     if (expected && gen != expected) {
         httpd_resp_set_status(req, "409 Conflict");
-        httpd_resp_sendstr(req, "Monitor restarted");
-        return;
+        return httpd_resp_sendstr(req, "Monitor restarted") == ESP_OK;
     }
     httpd_resp_set_type(req, "application/octet-stream");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    if (httpd_resp_send_chunk(req, (const char *)header, sizeof header) != ESP_OK) return;
+    if (httpd_resp_send_chunk(req, (const char *)header, sizeof header) != ESP_OK) return false;
     const unsigned c = channel % CHANNELS;
     static struct { uint32_t ms; int32_t value; uint8_t balance, replay; uint16_t session; } rows[128];
     _Static_assert(sizeof rows[0] == 12, "CMD1 layout");
@@ -136,16 +136,13 @@ static void serve_channel(httpd_req_t *req, uint32_t channel, uint32_t since, ui
             rows[k].session = r->recording == 3 ? r->session : 0;
         }
         xSemaphoreGive(lock);
-        if (!valid || httpd_resp_send_chunk(req, (const char *)rows, sizeof rows[0]*count) != ESP_OK) {
-            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
-            return;
-        }
+        if (!valid || httpd_resp_send_chunk(req, (const char *)rows, sizeof rows[0]*count) != ESP_OK) return false;
         i += count;
     }
-    httpd_resp_send_chunk(req, NULL, 0);
+    return httpd_resp_send_chunk(req, NULL, 0) == ESP_OK;
 }
 
-static void serve_page(httpd_req_t *req)
+static bool serve_page(httpd_req_t *req)
 {
     char query[128] = "";
     uint32_t since, through, window, expected, channel;
@@ -154,13 +151,9 @@ static void serve_page(httpd_req_t *req)
         (channel != UINT32_MAX && channel >= 2 * CHANNELS) ||
         !parameter(query, "since", UINT32_MAX, &since) || !parameter(query, "through", UINT32_MAX, &through) ||
         !parameter(query, "window", CAPACITY, &window) || !parameter(query, "g", 0, &expected)) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid history query");
-        return;
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid history query") == ESP_OK;
     }
-    if (channel != UINT32_MAX) {
-        serve_channel(req, channel, since, expected);
-        return;
-    }
+    if (channel != UINT32_MAX) return serve_channel(req, channel, since, expected);
     /* No socket I/O under the producer lock. Pin the upper time across pages. */
     xSemaphoreTake(lock, portMAX_DELAY);
     const uint32_t gen = generation;
@@ -168,6 +161,7 @@ static void serve_page(httpd_req_t *req)
     if (through > newest) through = newest;
     uint32_t start = window && through >= window ? through - window + 1 : 0;
     if (since != UINT32_MAX && since >= start) start = since + 1;
+    if (newest >= CAPACITY && start < newest - CAPACITY + 1 + SLACK) start = newest - CAPACITY + 1 + SLACK;
     uint32_t i = lower_bound(start);
     uint32_t end = lower_bound(through + 1);
     if (i > end) i = end;
@@ -178,12 +172,11 @@ static void serve_page(httpd_req_t *req)
     xSemaphoreGive(lock);
     if (expected && gen != expected) {
         httpd_resp_set_status(req, "409 Conflict");
-        httpd_resp_sendstr(req, "Monitor restarted");
-        return;
+        return httpd_resp_sendstr(req, "Monitor restarted") == ESP_OK;
     }
     httpd_resp_set_type(req, "application/octet-stream");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    if (httpd_resp_send_chunk(req, (const char *)header, sizeof header) != ESP_OK) return;
+    if (httpd_resp_send_chunk(req, (const char *)header, sizeof header) != ESP_OK) return false;
     static history_sample_t chunk[64]; /* single worker */
     while (i < end) {
         uint32_t count = end - i;
@@ -194,22 +187,17 @@ static void serve_page(httpd_req_t *req)
             for (uint32_t k = 0; k < count; k++) chunk[k] = ring[(i + k) % CAPACITY];
         }
         xSemaphoreGive(lock);
-        if (!valid) {
-            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
-            return;
-        }
-        if (httpd_resp_send_chunk(req, (const char *)chunk, count * sizeof *chunk) != ESP_OK) return;
+        if (!valid || httpd_resp_send_chunk(req, (const char *)chunk, count * sizeof *chunk) != ESP_OK) return false;
         i += count;
     }
-    httpd_resp_send_chunk(req, NULL, 0);
+    return httpd_resp_send_chunk(req, NULL, 0) == ESP_OK;
 }
 
 static void worker(void *arg)
 {
     httpd_req_t *req;
     while (xQueueReceive(requests, &req, portMAX_DELAY)) {
-        serve_page(req);
-        httpd_req_async_handler_complete(req);
+        web_finish(req, serve_page(req));
     }
     vTaskDelete(NULL);
 }
@@ -220,15 +208,7 @@ esp_err_t history_handler(httpd_req_t *req)
         httpd_resp_set_status(req, "503 Service Unavailable");
         return httpd_resp_sendstr(req, "Rolling history unavailable");
     }
-    httpd_req_t *copy;
-    if (httpd_req_async_handler_begin(req, &copy) != ESP_OK)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "History request busy");
-    if (!xQueueSend(requests, &copy, 0)) {
-        httpd_resp_set_status(copy, "429 Too Many Requests");
-        httpd_resp_sendstr(copy, "History worker busy");
-        httpd_req_async_handler_complete(copy);
-    }
-    return ESP_OK;
+    return web_defer(req, requests);
 }
 
 void history_start(void)

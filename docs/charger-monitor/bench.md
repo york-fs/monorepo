@@ -47,7 +47,8 @@ Check:
 
 On an expendable card: cold boot without a card, insertion, removal and
 reinsertion during recording and while idle, power cuts, an ESP32 reset,
-low space and a full card. Earlier closed files must keep their hashes
+low space and a full card. Two web clients with Wi-Fi turned off on one: the
+other must stay live. Earlier closed files must keep their hashes
 (`cm_files.py get --all` and compare the manifests), except those pruned on
 purpose.
 

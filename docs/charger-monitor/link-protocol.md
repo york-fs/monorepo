@@ -22,7 +22,7 @@ and forwards anything the PC types to the STM32.
 Bytes with UART errors, or lost to a full receive buffer, take the rest of their line with them.
 
 ### Session files (v1, `fw-u5g9/src/charger-monitor/file_server.cc` <-> `fw-esp32s3/main/files.c`)
-The ESP32 asks and the STM32 answers. One request is in flight at a time, with a 1 s timeout and up to 3 tries.
+The ESP32 asks and the STM32 answers. One exchange runs at a time (a download sends its reads in pairs), with a 1 s timeout and up to 3 tries. A late reply to a timed-out request is skipped.
 The STM32 stays the only SD reader/writer.
 | Request (ESP32 -> STM32) | Reply (STM32 -> ESP32) |
 |---|---|
@@ -56,13 +56,13 @@ Readers treat `elc`, `pf` and `fw` as optional. About 1.7 KB, CRC-32 (zlib/IEEE)
 | Path | |
 |---|---|
 | `/` and app routes | The web app, gzipped in flash (`fw-esp32s3/embed_web.py` -> `fw-esp32s3/main/web_assets.c`). |
-| `/ws` | WebSocket. Pushes every valid snapshot. Accepts `T,<unix ms>` from the browser. Echoes a text `P` heartbeat locally without sending it to the STM32. |
+| `/ws` | WebSocket. Pushes every valid snapshot; a client that falls behind misses some. Accepts `T,<unix ms>` (digits only) from the browser and passes nothing else on. Echoes a text `P` heartbeat locally without sending it to the STM32. |
 | `/api/info` | `{"fw","snapshots_ok","snapshots_bad","last_snapshot_age_ms","history_capacity","detail_capacity","psram_free_bytes","heap_free_bytes","uptime_ms","uart_errors","uart_overflows","long_lines"}` |
-| `/api/sessions` | `{"files":[{"name","size","date","open"}],"error"?}`, streamed one STM32 page at a time. With `error` the list may be partial: `nocard`, `busy` (a download held the link for 3 s), `timeout` or `error`. |
+| `/api/sessions` | `{"files":[{"name","size","date","open"}],"error"?}`, streamed one STM32 page at a time. With `error` the list may be partial: `nocard`, `busy` (a download held the link for 3 s), `timeout` or `error`. HTTP 503 if the queue is full. |
 | `/api/history` | CMH1 binary pages from the ESP32 rolling buffer. See below. |
-| `/api/sessions/S0001.CSV` | The file as an attachment, streamed chunk by chunk from a worker task, so the web server and live feed keep running. One download at a time. |
+| `/api/sessions/S0001.CSV` | The file as an attachment, streamed chunk by chunk from a worker task, so the web server and live feed keep running. One download at a time; one more can wait, then HTTP 503. |
 
-A slow or vanished client is dropped and never holds up the link or the STM32.
+A slow or vanished client never holds up the link, the STM32 or the other clients.
 No captive portal: phones open one in a pop-up window rather than the browser.
 
 ## Rolling live graphs (CMH1)

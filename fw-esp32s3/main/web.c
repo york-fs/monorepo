@@ -4,41 +4,62 @@
  *   /ws         WebSocket: every valid STM32 snapshot (JSON) pushed to each client
  *   /api/info   firmware and link status
  *
- * A slow or vanished client is dropped; it never delays the link task or the
- * STM32 (the snapshot is copied and sent from the server's own task).
+ * A client that falls behind misses snapshots; it never delays the others, the
+ * link task or the STM32 (the server's own task sends, without blocking).
  */
 #include "web.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
 
 #include "esp_http_server.h"
 #include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "files.h"
+#include "history.h"
 #include "link.h"
 #include "web_assets.h"
 #include "mbedtls/base64.h"
 
 #define FW_VERSION "0.2.2-bugfixes"
 #define SNAP_MAX   4096
+#define SEND_TIMEOUT_S   2  /* handlers in the server task: a stuck client holds up everyone */
+#define WORKER_TIMEOUT_S 10 /* workers: ride out a Wi-Fi dropout during a download */
+#define SERVER_STUCK_US  (60 * 1000000LL)
 
 static httpd_handle_t s_server;
 static SemaphoreHandle_t s_lock;
 static char s_snap[SNAP_MAX];
 static size_t s_snap_len;
-static volatile bool s_send_queued;
+static bool s_send_queued;
+static int64_t s_queued_at;
+
+/* Writable means lwIP has over 2880 bytes free (TCP_SNDLOWAT), more than any
+ * snapshot, so a frame goes out whole or not at all. */
+static bool writable(int fd)
+{
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval now = { 0 };
+    return select(fd + 1, NULL, &set, NULL, &now) == 1;
+}
 
 static void broadcast(void *arg)
 {
     (void)arg;
-    static char out[SNAP_MAX];
+    /* Text frame header with a 16-bit length, then the snapshot. Not
+     * httpd_ws_send_frame_async(): it blocks, and takes a short write as sent. */
+    static char out[4 + SNAP_MAX];
     size_t len;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     len = s_snap_len;
-    memcpy(out, s_snap, len);
+    memcpy(out + 4, s_snap, len);
     s_send_queued = false;
     xSemaphoreGive(s_lock);
 
@@ -46,23 +67,23 @@ static void broadcast(void *arg)
     size_t n = CONFIG_LWIP_MAX_SOCKETS;
     if (httpd_get_client_list(s_server, &n, fds) != ESP_OK)
         return;
-    httpd_ws_frame_t frame = {
-        .final = true,
-        .type = HTTPD_WS_TYPE_TEXT,
-        .payload = (uint8_t *)out,
-        .len = len,
-    };
+    out[0] = (char)0x81;
+    out[1] = 126;
+    out[2] = (char)(len >> 8);
+    out[3] = (char)len;
     for (size_t i = 0; i < n; i++) {
         if (httpd_ws_get_fd_info(s_server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET)
             continue;
-        if (httpd_ws_send_frame_async(s_server, fds[i], &frame) != ESP_OK)
+        if (!writable(fds[i]))
+            continue; /* behind: it gets a newer snapshot once it catches up */
+        if (httpd_socket_send(s_server, fds[i], out, 4 + len, MSG_DONTWAIT) != (int)(4 + len))
             httpd_sess_trigger_close(s_server, fds[i]);
     }
 }
 
 void web_publish_snapshot(const char *json, size_t len, const history_sample_t *sample)
 {
-    if (!s_server || len > SNAP_MAX)
+    if (!s_server || len < 126 || len > SNAP_MAX)
         return;
     bool queue = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -79,8 +100,13 @@ void web_publish_snapshot(const char *json, size_t len, const history_sample_t *
             s_snap_len = len - 1 + 9 + n + 2;
         }
     }
-    if (!s_send_queued)
+    const int64_t now = esp_timer_get_time();
+    if (!s_send_queued) {
         queue = s_send_queued = true;
+        s_queued_at = now;
+    } else if (now - s_queued_at > SERVER_STUCK_US) {
+        esp_restart(); /* the server task is stuck and nothing else would notice */
+    }
     xSemaphoreGive(s_lock);
     if (queue && httpd_queue_work(s_server, broadcast, NULL) != ESP_OK) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -91,24 +117,59 @@ void web_publish_snapshot(const char *json, size_t len, const history_sample_t *
 
 static esp_err_t ws_handler(httpd_req_t *req)
 {
-    if (req->method == HTTP_GET)
-        return ESP_OK; /* handshake done; snapshots arrive via broadcast() */
+    if (req->method == HTTP_GET) /* not an upgrade: IDF answers those itself */
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "WebSocket only");
     /* Echo the heartbeat locally. Only the clock line goes to the STM32. */
-    uint8_t buf[48];
+    uint8_t buf[48] = { 0 };
     httpd_ws_frame_t f = { .payload = buf };
     if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK)
         return ESP_FAIL;
+    if (f.len == 0)
+        return ESP_OK;
     if (f.len >= sizeof buf)
         return ESP_FAIL; /* unread payload would corrupt the framing: close this client */
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK)
         return ESP_FAIL;
     if (f.type == HTTPD_WS_TYPE_TEXT && f.len == 1 && buf[0] == 'P')
         return httpd_ws_send_frame(req, &f);
-    if (f.type == HTTPD_WS_TYPE_TEXT && f.len > 2 && buf[0] == 'T' && buf[1] == ',') {
-        buf[f.len] = '\n';
-        link_send_to_stm32((const char *)buf, f.len + 1);
+    /* Digits only: the STM32 also takes keys, replay frames and file requests
+     * on this link, one per line. */
+    const char *text = (const char *)buf;
+    if (f.type == HTTPD_WS_TYPE_TEXT && f.len > 2 && strncmp(text, "T,", 2) == 0 &&
+        strspn(text + 2, "0123456789") == f.len - 2) {
+        char line[sizeof buf + 2];
+        link_send_to_stm32(line, (size_t)snprintf(line, sizeof line, "\n%s\n", text));
     }
     return ESP_OK;
+}
+
+static void set_send_timeout(httpd_req_t *req, int seconds)
+{
+    const struct timeval tv = { .tv_sec = seconds };
+    setsockopt(httpd_req_to_sockfd(req), SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
+
+esp_err_t web_defer(httpd_req_t *req, QueueHandle_t worker)
+{
+    httpd_req_t *copy;
+    /* Only the server task queues, so a free slot stays free. Refusing on the
+     * original request matters: completing a copy here can deadlock the server. */
+    if (!uxQueueSpacesAvailable(worker) || httpd_req_async_handler_begin(req, &copy) != ESP_OK) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_sendstr(req, "The monitor is busy. Try again shortly.");
+    }
+    set_send_timeout(copy, WORKER_TIMEOUT_S);
+    xQueueSend(worker, &copy, 0);
+    return ESP_OK;
+}
+
+void web_finish(httpd_req_t *req, bool ok)
+{
+    if (ok)
+        set_send_timeout(req, SEND_TIMEOUT_S); /* the server task may reuse the connection */
+    else
+        httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req)); /* never leave a cut-off reply open */
+    httpd_req_async_handler_complete(req);
 }
 
 static esp_err_t info_handler(httpd_req_t *req)
@@ -170,7 +231,7 @@ void web_start(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 12; /* 4 hotspot clients, each with a WebSocket, page loads and a download */
-    cfg.send_wait_timeout = 2;
+    cfg.send_wait_timeout = SEND_TIMEOUT_S;
     cfg.recv_wait_timeout = 5;
     ESP_ERROR_CHECK(httpd_start(&s_server, &cfg));
 

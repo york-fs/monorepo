@@ -19,3 +19,6 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+
+# Restart if a task starves the CPU for 5 s, instead of only logging it.
+CONFIG_ESP_TASK_WDT_PANIC=y

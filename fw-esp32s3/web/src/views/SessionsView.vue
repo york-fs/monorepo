@@ -44,8 +44,7 @@ async function refresh() {
             try {
                 body = JSON.parse(text)
             } catch {
-                // Older ESP32 firmware answered a plain-text HTTP 500 "busy" during a download.
-                body = { files: [], error: text.trim() === 'busy' ? 'busy' : 'error' }
+                body = { files: [], error: r.status === 503 ? 'busy' : 'error' }
             }
             // Pages are listed one at a time: drop a repeat if the folder changed in between.
             const seen = new Set<string>()
