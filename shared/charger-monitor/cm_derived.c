@@ -99,3 +99,13 @@ unsigned cm_fault_text(const cm_model_t *m, uint32_t now, char *buf, unsigned si
         append(buf, size, &n, "Segment error (segment detail not fresh)");
     return n;
 }
+
+uint16_t cm_pre_faults(const cm_model_t *m, uint32_t now)
+{
+    if (cm_quality(&m->pre_rx, now, CM_TIMEOUT_FAST_MS) != CM_Q_FRESH)
+        return 0;
+    uint16_t faults = m->pre_flags & CM_PRE_FAULT_MASK;
+    if (cm_quality(&m->bms_charging_rx, now, CM_PRE_CHARGING_GRACE_MS) == CM_Q_FRESH)
+        faults &= (uint16_t)~CM_PRE_CHARGING_FLAGS;
+    return faults;
+}

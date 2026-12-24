@@ -47,9 +47,10 @@ Quality codes: 0 missing, 1 stale, 2 fresh. Age: ms, or -1 if never received. Ab
  "sum":[q,age,min_mv,max_mv,min_c,max_c], "chg":[q,age,state],
  "pre":[q,age,precharge_v,tractive_v,flags,relays,state],
  "elc":[q,age,out_dv,out_da,flags],      Elcon charger (0.5.0 on; optional for readers)
- "seg":[ A..F: [q,age,flags,degraded,balance,[q,age x4],[q,age x3],[16 mV],[24 C]] ]}
+ "seg":[ A..F: [q,age,flags,degraded,balance,[q,age x4],[q,age x3],[16 mV],[24 C]] ],
+ "pf":precharge flags that are faults (behaviour.md)}
 ```
-About 1.7 KB, CRC-32 (zlib/IEEE) over the JSON text.
+Readers treat `elc` and `pf` as optional. About 1.7 KB, CRC-32 (zlib/IEEE) over the JSON text.
 
 ## ESP32 web server (hotspot `yfscharger`, password `formulastudent`)
 | Path | |

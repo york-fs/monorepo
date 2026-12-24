@@ -81,7 +81,17 @@ export const PRECHARGE_FLAGS = [
 
 /** Bit 0 is unused on the cart. Keep original wire positions, as in cm_model.h. */
 export const CART_PRE_FLAGS = 0xfffe
-export const PRECHARGE_FAULT_MASK = 0x379e
+const PRECHARGE_FAULT_MASK = 0x379e
+/** Closed AIRs and the pack voltage: reported throughout a normal charge (CM_PRE_CHARGING_FLAGS). */
+const PRE_CHARGING_FLAGS = 0x1c
+
+/** Whether a reported charge state means the BMS holds the AIRs closed. */
+export const isCharging = (state: number | null | undefined) => state === 0 || state === 1
+
+/** Precharge flags that are faults, by the same rule as the STM32's cm_pre_faults().
+ *  `sinceCharging` is seconds since the BMS last reported CC or CV, Infinity if never. */
+export const prechargeFaults = (flags: number, sinceCharging: number) =>
+    flags & PRECHARGE_FAULT_MASK & (sinceCharging <= 5 ? ~PRE_CHARGING_FLAGS : ~0)
 
 /** Elcon status bits (monorepo elcon::Status). */
 export const ELCON_FLAGS = [

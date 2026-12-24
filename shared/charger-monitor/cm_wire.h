@@ -21,7 +21,8 @@
  *                                       (added 18/11/2026; readers treat it as optional)
  *  "seg":[ per drawn segment A-F:
  *     [q,age,flags,degraded,balance,[q,age x4 voltage groups],[q,age x3 temp groups],
- *      [16 cell mV],[24 thermistor C]] ]}
+ *      [16 cell mV],[24 thermistor C]] ],
+ *  "pf":precharge fault bits,          cm_pre_faults(), optional for readers}
  */
 #ifndef CM_WIRE_H
 #define CM_WIRE_H

@@ -35,6 +35,7 @@ Check:
 - every page on the panel, without tearing;
 - all `# replay:` UART counters at 0 after the port opens (opening the port
   can add a damaged line);
+- no precharge FAULT tag, on the LCD or the web, while CC or CV shows;
 - the first run shows CV, segment C overtemperature, D missing and Mark 1;
   the second clears C, restores D, shows CC and adds Mark 2;
 - the open session answers `E1,BUSY`; older sessions download with

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cm_derived.h"
 #include "cm_pack.h"
 
 uint32_t cm_crc32(const void *data, size_t len)
@@ -137,7 +138,7 @@ size_t cm_wire_snapshot(const cm_model_t *m, uint32_t now, const cm_wire_status_
         }
         put(&o, "]]");
     }
-    put(&o, "]}");
+    put(&o, "],\"pf\":%u}", cm_pre_faults(m, now));
     if (o.overflow)
         return 0;
 

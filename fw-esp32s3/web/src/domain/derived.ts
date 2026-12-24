@@ -7,7 +7,6 @@ import {
     ELCON_FAULT_MASK,
     ELCON_FLAGS,
     CART_PRE_FLAGS,
-    PRECHARGE_FAULT_MASK,
     PRECHARGE_FLAGS,
     fmtAge,
     MASTER_FLAG_SEGMENT_ERROR,
@@ -19,6 +18,8 @@ import {
     bitCount,
     CELL_THERM_END,
     flagNames,
+    isCharging,
+    prechargeFaults,
 } from './names'
 
 export interface Overview {
@@ -102,8 +103,10 @@ export function devices(s: Snapshot): DeviceStatus[] {
     const p = s.precharge
     const pre: DeviceStatus = { name: 'Precharge', ...link(p), faults: [], notes: [] }
     if (pre.link === 'online') {
-        pre.faults = flagNames(p.flags & PRECHARGE_FAULT_MASK, PRECHARGE_FLAGS)
-        pre.notes = flagNames(p.flags & CART_PRE_FLAGS & ~PRECHARGE_FAULT_MASK, PRECHARGE_FLAGS)
+        const charge = s.bms.charge
+        const faults = p.faults ?? prechargeFaults(p.flags, charge.q === 'fresh' && isCharging(charge.state) ? 0 : Infinity)
+        pre.faults = flagNames(faults, PRECHARGE_FLAGS)
+        pre.notes = flagNames(p.flags & CART_PRE_FLAGS & ~faults, PRECHARGE_FLAGS)
     }
 
     const c = s.charger

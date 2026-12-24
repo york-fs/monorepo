@@ -33,7 +33,7 @@ From `fw-esp32s3/` after installing the web dependencies, run:
     npm --prefix web test
     cc -std=c11 -Wall -Wextra -Werror -Imain -I../shared/charger-monitor \
         test/history.c main/history_sample.c ../shared/charger-monitor/cm_model.c \
-        ../shared/charger-monitor/cm_wire.c -o /tmp/cm-history-test
+        ../shared/charger-monitor/cm_derived.c ../shared/charger-monitor/cm_wire.c -o /tmp/cm-history-test
     /tmp/cm-history-test
 
 The C test checks the STM32 snapshot encoder against the ESP32 decoder.

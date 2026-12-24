@@ -144,7 +144,7 @@ void ui_overview_update(const cm_model_t *m, uint32_t now) {
     /* Precharge: closed = filled, open = outline, grey when stale. */
     const bool p_live = ui_quality_tag(s_pre_tag, &m->pre_rx, now, CM_TIMEOUT_FAST_MS);
     const bool p_have = m->pre_rx.count != 0;
-    if (p_live && (m->pre_flags & CM_PRE_FAULT_MASK)) { /* flag names on Diagnostics */
+    if (cm_pre_faults(m, now)) { /* flag names on Diagnostics */
         ui_set_text(s_pre_tag, "FAULT");
         ui_set_color(s_pre_tag, C_RED);
     }

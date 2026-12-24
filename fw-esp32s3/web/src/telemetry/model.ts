@@ -61,6 +61,8 @@ export interface Snapshot {
         prechargeV: number | null
         tractiveV: number | null
         flags: number
+        /** The flags that are faults, decided by the STM32. Null if it didn't say (older firmware, session logs). */
+        faults: number | null
         /** RELAYS bits, 1 = closed. */
         relays: number
         state: number | null

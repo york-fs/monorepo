@@ -41,6 +41,10 @@ void cm_overview(const cm_model_t *m, uint32_t now_ms, cm_overview_t *out);
  * BMS status isn't fresh: callers must show "unknown", not "no faults". */
 unsigned cm_fault_text(const cm_model_t *m, uint32_t now_ms, char *buf, unsigned size);
 
+/* Precharge flags (enum cm_pre_flag bits) that are faults, leaving out those
+ * expected while charging. 0 when its status isn't fresh: show "unknown". */
+uint16_t cm_pre_faults(const cm_model_t *m, uint32_t now_ms);
+
 #ifdef __cplusplus
 }
 #endif

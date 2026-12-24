@@ -113,6 +113,8 @@ static bool apply_bms(cm_model_t *m, uint32_t packet, uint32_t sub, const cm_fra
     case CM_PKT_BMS_CHARGING:
         m->charge_state = d[0];
         touch(&m->bms_charge_rx, f->t_ms);
+        if (d[0] == CM_CHARGE_CC || d[0] == CM_CHARGE_CV)
+            touch(&m->bms_charging_rx, f->t_ms);
         return true;
     default:
         break;

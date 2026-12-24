@@ -31,7 +31,10 @@ The data formats are in [log-format.md](log-format.md) and
   yet confirmed" until a capture while charging settles the convention.
 - **Precharge** (node 0x04). State, AIR+, AIR- and Precharge relays,
   and tractive voltage. Bit 0 of the relay and flag fields is ignored on the cart. A red FAULT tag only for fault flags; waiting
-  and deactivation flags are notes.
+  and deactivation flags are notes. While the BMS charges, its heartbeat holds
+  the AIRs closed but the precharge stays in Precheck and flags them, so "AIR+
+  closed", "AIR- closed" and "Precharge sample voltage" only count as faults
+  from 5 s after the last CC or CV.
 - **Elcon HK-J-440-10.** Its 1 s status 0x18FF50E5 doubles as the heartbeat:
   online while under 3 s old, otherwise "Offline, n s ago" or "Not seen".
   Bits 0-2 (hardware, temperature, input voltage) are faults; battery not

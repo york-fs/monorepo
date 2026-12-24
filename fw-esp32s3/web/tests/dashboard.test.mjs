@@ -303,6 +303,7 @@ test('cart relays keep original wire bits and ignore unused bit 0 in all views',
     const { default: RelayStrip } = await load('components/RelayStrip.vue')
     const { devices } = await load('domain/derived.ts')
     const snap = mockFeed(t).snap.value
+    snap.bms.charge = { q: 'missing', ageMs: null, state: null }
     snap.precharge.flags = 1
     snap.precharge.relays = 0b0101
     assert.deepEqual(devices(snap)[1].faults, [])
@@ -328,3 +329,31 @@ test('dense balancing events stay off plots and only envelopes are filled', asyn
     assert.equal(html.match(/data-phases="2"/g).length, 5)
     assert.doesNotMatch(html, /data-fills="zero"/)
 })
+
+// Precheck with both AIRs closed and the pack voltage flagged, as precharge.cc
+// reports it whenever the BMS charge heartbeat holds the AIRs closed.
+const CHARGING = 0b111101
+const WELDED = ['AIR+ closed', 'AIR- closed', 'Precharge sample voltage']
+
+test('a normal charge shows no precharge faults, live or in the history', async t => {
+    const { devices } = await load('domain/derived.ts')
+    const snap = mockFeed(t).snap.value
+    assert.equal(snap.precharge.flags, CHARGING)
+    assert.deepEqual(devices(snap)[1].faults, [])
+    // The STM32's own verdict wins, e.g. in the grace period after Complete.
+    snap.bms.charge.state = 2
+    assert.deepEqual(devices(snap)[1].faults, WELDED)
+    snap.precharge.faults = 0
+    assert.deepEqual(devices(snap)[1].faults, [])
+    snap.precharge.faults = 1 << 2
+    assert.deepEqual(devices(snap)[1].faults, ['AIR+ closed'])
+
+    const row = chartSample(snap)
+    const at = (s, phase, flags = CHARGING) => ({ ...row, ms: s * 1000, phase, faults: [0, 0, flags, 0] })
+    // CV, then Complete with the AIRs opening within the grace period.
+    assert.deepEqual(observations([at(0, 2), at(1, 2), at(2, 3), at(3, 3, 1 << 6), at(9, 3, 1 << 6)]).faults, [])
+    // The AIRs stay closed: a fault once the grace period is over, though no flag changed.
+    const welded = observations(Array.from({ length: 10 }, (_, i) => at(i, i < 2 ? 2 : 3)))
+    assert.deepEqual(welded.events.filter(e => e.kind === 'fault'), [{ x: 7, kind: 'fault', text: 'Precharge · ' + WELDED.join(', ') }])
+})
+

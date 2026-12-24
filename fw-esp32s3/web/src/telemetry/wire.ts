@@ -28,6 +28,8 @@ interface WireV1 {
     /** Added with STM32 0.5.0; older firmware leaves it out. */
     elc?: [number, number, Num, Num, number]
     seg: [number, number, number, number, number, number[], number[], Num[], Num[]][]
+    /** Precharge faults, from STM32 firmware that sends them. */
+    pf?: number
 }
 
 function pairs(a: number[]): Rx[] {
@@ -75,6 +77,7 @@ export function decodeSnapshot(text: string, onHistory?: (sample: string) => voi
             prechargeV: w.pre[2],
             tractiveV: w.pre[3],
             flags: w.pre[4],
+            faults: w.pf ?? null,
             relays: w.pre[5],
             state: w.pre[6],
         },

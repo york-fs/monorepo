@@ -373,6 +373,7 @@ export function snapshotAt(log: SessionLog, tMs: number): Snapshot | null {
             prechargeV: v('pc_v'),
             tractiveV: v('ts_v'),
             flags: v('pre_flags') ?? 0,
+            faults: null,
             relays: v('pre_relays') ?? 0,
             state: v('pre_state'),
         },

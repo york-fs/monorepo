@@ -95,8 +95,15 @@ enum cm_pre_flag {
     CM_PF_DEACTIVATION, CM_PF_SLOW_DEVIATION, CM_PF_FAST_DEVIATION, CM_PF_RATE_LIMIT,
     CM_PF_COUNT
 };
-/* Exclude reserved bit 0 and status bits 5, 6, 11 and 14. */
+/* Exclude reserved bit 0 and status bits 5, 6, 11 and 14. Use cm_pre_faults(). */
 #define CM_PRE_FAULT_MASK 0x379Eu
+/* While charging, the BMS charge heartbeat closes both AIRs but the precharge
+ * state machine stays in Precheck, so it reports the closed AIRs and the pack
+ * voltage behind the precharge resistor as errors (precharge.cc). The AIRs open
+ * 2.5 s after the last heartbeat; the rest of the grace covers the discharge. */
+#define CM_PRE_CHARGING_FLAGS \
+    ((1u << CM_PF_AIR_POS_CLOSED) | (1u << CM_PF_AIR_NEG_CLOSED) | (1u << CM_PF_PRECHARGE_SAMPLE_VOLTAGE))
+#define CM_PRE_CHARGING_GRACE_MS 5000u
 
 /* Elcon status byte (monorepo elcon::Status, Elcon CAN protocol byte 4). */
 enum cm_elcon_flag {
@@ -165,6 +172,7 @@ typedef struct {
 
     cm_rx_t bms_charge_rx;
     uint8_t charge_state; /* enum cm_charge_state */
+    cm_rx_t bms_charging_rx; /* the latest 0x203 in CC or CV */
 
     cm_segment_t seg[CM_SEG_SLOTS];
     cm_node_status_t bms_node;

@@ -62,9 +62,12 @@ function snapshot(t: number, sc: Scenario): Snapshot {
             ...(sc === 'stale' ? stale(3000) : fresh(10)),
             prechargeV: 287,
             tractiveV: 288,
-            flags: 0,
+            // What precharge.cc reports while the BMS charges: Precheck, with
+            // the closed AIRs and the pack voltage flagged.
+            flags: 0b111101,
+            faults: null,
             relays: 0b1100,
-            state: 5,
+            state: 1,
         },
         charger:
             sc === 'stale'

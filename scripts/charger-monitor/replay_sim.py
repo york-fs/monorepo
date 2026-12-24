@@ -140,9 +140,16 @@ class Sim:
         return line(ext_id(6, 0x350, ELCON, 0x3F), struct.pack(">HHB3x", dv, da, flags))
 
     def precharge(self) -> bytes:
-        if self.a.precharge == "active":
+        mode = self.a.precharge
+        if mode == "auto":
+            mode = "charge" if self.a.charge in ("CC", "CV") else "idle"
+        if mode == "charge":
+            # The BMS charge heartbeat closes both AIRs, but the state machine stays
+            # in Precheck and flags them, the open discharge relay and the voltage.
+            pv, tv, flags, relays, state = 288, 288, 0b111101, 0b1100, 1
+        elif mode == "active":
             pv, tv, flags, relays, state = 287, 288, 0, 0b1100, 5  # AIR+ AIR- closed, Active
-        elif self.a.precharge == "fault":
+        elif mode == "fault":
             pv, tv, flags, relays, state = 140, 288, 1 << 12, 0b0001, 1  # Slow deviation, back to Precheck
         else:
             pv, tv, flags, relays, state = 0, 0, 1 << 6, 0b0000, 2  # Standby, WaitingActivation
@@ -154,7 +161,8 @@ def main() -> int:
     ap.add_argument("--port", required=True, help="ESP32 USB serial port, e.g. COM3 or /dev/cu.usbmodem101")
     ap.add_argument("--seconds", type=float, default=30.0, help="0 = run until Ctrl+C")
     ap.add_argument("--charge", choices=["CC", "CV", "Complete", "none"], default="CV")
-    ap.add_argument("--precharge", choices=["active", "idle", "fault", "none"], default="active")
+    ap.add_argument("--precharge", choices=["auto", "charge", "active", "idle", "fault", "none"], default="auto",
+                    help="auto = charge while CC/CV, idle otherwise; active = as on the car")
     ap.add_argument("--charger", choices=["auto", "online", "idle", "fault", "none"], default="auto",
                     help="Elcon status: auto = online while CC/CV, idle otherwise")
     ap.add_argument("--charger-silent-after", type=float, help="stop the Elcon frames after this many seconds")
