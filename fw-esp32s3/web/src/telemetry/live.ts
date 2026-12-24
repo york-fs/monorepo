@@ -8,7 +8,7 @@ export function useLiveTelemetry(rolling: RollingHistory, url = `ws://${location
     const snap = shallowRef<Snapshot | null>(null)
     const age = ref<number | null>(null)
     let last: Snapshot | null = null
-    let lastAt = 0, openedAt = 0, wallAt = 0, responseAt = 0, pingAt = 0
+    let lastAt = 0, openedAt = 0, wallAt = 0, responseAt = 0, pingAt = 0, clockAt = 0
     let current: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
 
@@ -20,6 +20,10 @@ export function useLiveTelemetry(rolling: RollingHistory, url = `ws://${location
         if (last) snap.value = ageSnapshot(last, performance.now() - lastAt, true)
         ws.close()
         retry = setTimeout(connect, 2000)
+    }
+    function sendClock(ws: WebSocket) {
+        clockAt = performance.now()
+        ws.send(`T,${Date.now()}`)
     }
     function connect() {
         clearTimeout(retry)
@@ -33,7 +37,7 @@ export function useLiveTelemetry(rolling: RollingHistory, url = `ws://${location
             connected.value = true
             linkSilent.value = !!last
             rolling.connection(true)
-            ws.send(`T,${Date.now()}`)
+            sendClock(ws)
         }
         ws.onmessage = ev => {
             if (ws !== current) return
@@ -47,6 +51,8 @@ export function useLiveTelemetry(rolling: RollingHistory, url = `ws://${location
             age.value = 0
             linkSilent.value = false
             snap.value = s
+            // The line can be lost, or the STM32 can lose its clock while we stay connected.
+            if (!s.recording.rtcValid && lastAt - clockAt > 5000) sendClock(ws)
         }
         ws.onclose = ws.onerror = () => disconnect(ws)
     }

@@ -123,6 +123,7 @@ onBeforeUnmount(() => ro?.disconnect())
 const css = getComputedStyle(document.documentElement)
 const tok = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
 const INK = tok('--ink-primary', '#16191d')
+const MARK_TEXT = tok('--surface-tile', '#fff')
 const BLUE = tok('--blue', '#1f5fbf')
 const RED = tok('--red', '#c62828')
 const MUTED = computed(() => dark.value ? '#b8c6d9' : '#52647b')
@@ -166,6 +167,12 @@ function fmtExact(seconds: number) {
     const s = Math.max(0, Math.floor(seconds))
     const h = Math.floor(s / 3600)
     return h ? `${h}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`
+}
+
+/** A reading with a gap on both sides has no line to show it, so it needs a dot. */
+function dots(points: Point[]) {
+    const radius = points.map((p, i) => p.y !== null && (points[i - 1]?.y ?? null) === null && (points[i + 1]?.y ?? null) === null ? 2 : 0)
+    return radius.some(Boolean) ? radius : 0
 }
 
 /** Event markers and the shared cursor, drawn over the plot. */
@@ -236,7 +243,7 @@ const overlay: Plugin<'line'> = {
             const w = ctx.measureText(text).width + 8
             ctx.fillStyle = MARK_STYLE.mark.color
             ctx.fillRect(px - w / 2, a.top, w, 15)
-            ctx.fillStyle = '#fff'
+            ctx.fillStyle = MARK_TEXT
             ctx.fillText(text, px, a.top + 8)
         }
         ctx.restore()
@@ -247,19 +254,23 @@ const plugins = [overlay]
 const data = computed<ChartData<'line'>>(() => {
     const buckets = Math.max(100, Math.round(width.value))
     return {
-        datasets: props.traces.map((t, i) => ({
-            label: t.label,
-            data: decimate(t.points, props.range.min, props.range.max, buckets) as never,
-            borderColor: traceColor(t.color),
-            borderWidth: t.width ?? 2,
-            borderDash: t.dash,
-            fill: t.fill === 'previous' && i > 0 ? '-1' : false,
-            backgroundColor: t.fillColor ?? 'transparent',
-            pointRadius: t.points.length === 1 ? 3 : 0,
-            pointHoverRadius: props.linkedHover || props.overview ? 0 : 4,
-            pointHoverBackgroundColor: traceColor(t.color),
-            spanGaps: false,
-        })),
+        datasets: props.traces.map((t, i) => {
+            const points = decimate(t.points, props.range.min, props.range.max, buckets)
+            return {
+                label: t.label,
+                data: points as never,
+                borderColor: traceColor(t.color),
+                borderWidth: t.width ?? 2,
+                borderDash: t.dash,
+                fill: t.fill === 'previous' && i > 0 ? '-1' : false,
+                backgroundColor: t.fillColor ?? 'transparent',
+                pointRadius: dots(points),
+                pointBackgroundColor: traceColor(t.color),
+                pointHoverRadius: props.linkedHover || props.overview ? 0 : 4,
+                pointHoverBackgroundColor: traceColor(t.color),
+                spanGaps: false,
+            }
+        }),
     }
 })
 

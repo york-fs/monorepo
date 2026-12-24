@@ -6,7 +6,7 @@ import { fmtElapsed } from '@/history/log'
 import { channelId, channelStats, localReading, decodeChannel, type Reading, type Selection } from '@/history/channel'
 import type { RollingHistory } from '@/history/rolling'
 
-const props = defineProps<{ selection: Selection; history: RollingHistory }>()
+const props = defineProps<{ selection: Selection; history: RollingHistory; live: boolean }>()
 defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const h = props.history, s = props.selection
@@ -92,6 +92,7 @@ const picked = computed(() => {
         <p v-if="h.remote && message" role="status">{{ message }}</p>
         <p class="num">{{ cursor < 0 ? 'Last sample' : 'Pinned' }} · {{ picked ? fmtElapsed(picked.x * 1000) : '—' }}
             <b>{{ picked?.y == null ? 'No reading' : picked.y.toFixed(digits) + ' ' + unit }}</b>
+            <span v-if="!live && cursor < 0" class="tag"> STALE</span>
             <span v-if="visible.at(-1)?.replay"> · REPLAY</span>
         </p>
         <HistoryChart :traces="[{ label, color: '#3987db', points: stats.points }]" :range="zoom ?? range" @range="setRange" :cursor="cursor"

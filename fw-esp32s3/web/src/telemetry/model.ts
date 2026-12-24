@@ -45,7 +45,8 @@ export interface Snapshot {
     firmware: string | null
     /** Where the frames came from. Anything but 'can' is shown as such. */
     source: 'can' | 'replay' | 'mock'
-    can: { bitrate: number; receiving: boolean; errorPassive: boolean; busOff: boolean }
+    /** `receiving` is null while the link to the monitor is lost. */
+    can: { bitrate: number; receiving: boolean | null; errorPassive: boolean; busOff: boolean }
     /** SD logging on the STM32 (logger.h). */
     recording: { state: RecordingState; session: number; rtcValid: boolean }
     bms: {

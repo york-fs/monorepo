@@ -17,7 +17,7 @@ import type { Snapshot } from '@/telemetry/model'
 
 defineEmits<{ segment: [index: number] }>()
 const selection = ref<Selection | null>(null)
-const props = defineProps<{ snap: Snapshot; history: RollingHistory }>()
+const props = defineProps<{ snap: Snapshot; history: RollingHistory; live: boolean }>()
 
 // Last 10 minutes from the ESP32's rolling history (so it survives a page
 // reload), drawn exactly like the Live graphs cell-voltage chart.
@@ -86,7 +86,7 @@ const spread = computed(() => {
         <PackMatrix @inspect="selection = $event" :snap="snap" @segment="$emit('segment', $event)" />
         <PackMatrix @inspect="selection = $event" :snap="snap" temperature @segment="$emit('segment', $event)" />
 
-        <ChannelDialog v-if="selection" :selection="selection" :history="history" @close="selection = null" />
+        <ChannelDialog v-if="selection" :selection="selection" :history="history" :live="live" @close="selection = null" />
         <ChargeSummary :history="history" />
         <DevicesCard :snap="snap" />
 

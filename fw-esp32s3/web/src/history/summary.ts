@@ -152,7 +152,7 @@ export function summarise(log: SessionLog, s: LogSeries, ev: EventTimes): StatGr
             title: 'Data and events',
             stats: [
                 { label: 'Fresh BMS data', value: `${pct}% of the session` },
-                { label: 'BMS faults', value: String(ev.faults.length), at: ev.faults[0] },
+                { label: 'Faults', value: String(ev.faults.length), at: ev.faults[0] },
                 { label: 'Marks', value: String(ev.marks.length), at: ev.marks[0] },
             ],
             note: ev.faults.length || ev.marks.length ? 'Times are the first fault and Mark' : undefined,

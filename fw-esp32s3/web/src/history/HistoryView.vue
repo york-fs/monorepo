@@ -3,13 +3,16 @@ import { traceColor } from '@/theme'
 import type { Phase } from './observations'
 import { computed, shallowRef, onBeforeUnmount, onMounted, reactive, ref, type CSSProperties } from 'vue'
 import FaultBanner from '@/components/FaultBanner.vue'
+import QualityTag from '@/components/QualityTag.vue'
 import PackTop from '@/components/PackTop.vue'
 import SegmentSides from '@/components/SegmentSides.vue'
 import { overview } from '@/domain/derived'
 import {
     CHARGE_STATES,
+    ELCON_FLAGS,
     MASTER_FLAGS,
     PACK,
+    PRECHARGE_FLAGS,
     PRECHARGE_STATES,
     SEGMENT_FLAGS,
     SEGMENT_LETTERS,
@@ -18,7 +21,7 @@ import {
     fmtVolts,
 } from '@/domain/names'
 import HistoryChart, { type Marker, type Trace } from './HistoryChart.vue'
-import { GAP_MS, buildSeries, parseLog, type LogSeries, faultBits, fmtElapsed, markerKind, snapshotAt, type LogEvent, type SessionLog } from './log'
+import { GAP_MS, buildSeries, parseLog, type LogSeries, faultBits, fmtElapsed, markerKind, prechargeFaultEvents, snapshotAt, type LogEvent, type SessionLog } from './log'
 import { summarise, type StatGroup } from './summary'
 
 // Session viewer: charts on one time axis (seconds since session start), a
@@ -41,13 +44,20 @@ interface Mk {
     label: string
     e: LogEvent
 }
+const FAULT_SOURCES: Record<string, [string, readonly string[]]> = {
+    BMS_FLAGS: ['BMS', MASTER_FLAGS],
+    SEG_FLAGS: ['Seg', SEGMENT_FLAGS],
+    CHARGER: ['Charger', ELCON_FLAGS],
+    PRE_FAULTS: ['Precharge', PRECHARGE_FLAGS],
+}
+const events = [...props.log.events, ...prechargeFaultEvents(props.log)].sort((a, b) => a.t - b.t)
 const showBalance = ref(false)
 const markers = computed<Mk[]>(() => {
     const out: Mk[] = []
     // Fault bits last reported per source, so a new fault on a source that is
     // already faulted still gets its own marker, and only an all-clear ends it.
     const prev = new Map<string, number>()
-    for (const e of props.log.events) {
+    for (const e of events) {
         const k = markerKind(e)
         if (!k) continue
         if (k === 'balance') {
@@ -59,16 +69,13 @@ const markers = computed<Mk[]>(() => {
                 (cells.map(c => 'C' + c).join(', ') || 'off'), e })
         } else if (k === 'fault' || k === 'clear') {
             const bits = faultBits(e) ?? 0
-            const seg = e.type === 'SEG_FLAGS'
-            const key = seg ? `seg ${e.fields[0]}` : 'bms'
-            const was = prev.get(key) ?? 0
-            prev.set(key, bits)
-            const who = seg ? `Seg ${e.fields[0]}: ` : 'BMS: '
+            const [source, names] = FAULT_SOURCES[e.type]!
+            const who = e.type === 'SEG_FLAGS' ? `${source} ${e.fields[0]}` : source
+            const was = prev.get(who) ?? 0
+            prev.set(who, bits)
             const added = bits & ~was
-            if (added) {
-                const names = flagNames(added, seg ? SEGMENT_FLAGS : MASTER_FLAGS).join('; ')
-                out.push({ t: e.t, kind: 'fault', label: `${who}${names}`, e })
-            } else if (!bits && was) out.push({ t: e.t, kind: 'clear', label: `${who}fault cleared`, e })
+            if (added) out.push({ t: e.t, kind: 'fault', label: `${who}: ${flagNames(added, names).join('; ')}`, e })
+            else if (!bits && was) out.push({ t: e.t, kind: 'clear', label: `${who}: fault cleared`, e })
         } else if (k === 'mark') out.push({ t: e.t, kind: k, label: `Mark ${e.fields[0] ?? ''}`, e })
         else out.push({ t: e.t, kind: k, label: `Charge state ${e.fields[0] ?? ''}`, e })
     }
@@ -244,7 +251,7 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: traceColor(t.colo
                     Session {{ log.name.replace(/\.CSV$/i, '') }}
                     <span v-if="closeInfo" class="chip ok">Complete</span>
                     <span v-else class="chip warn">Incomplete: no close record (power loss or card removed)</span>
-                    <span v-if="log.header.get('source') === 'replay'" class="chip amber">Replay data</span>
+                    <span v-if="log.replay" class="chip amber">Replay data</span>
                 </div>
                 <div class="facts">
                     <span>Started {{ startText }}</span>
@@ -398,16 +405,18 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: traceColor(t.colo
                         <FaultBanner :snap="snap" class="banner" />
                         <dl class="vals num">
                             <dt>Highest cell</dt>
-                            <dd :class="{ stale: !fresh(snap.bms.summary.q) }">{{ fmtVolts(snap.bms.summary.maxMv) }}</dd>
+                            <dd :class="{ stale: !fresh(snap.bms.summary.q) }">{{ fmtVolts(snap.bms.summary.maxMv) }} <QualityTag :rx="snap.bms.summary" /></dd>
                             <dt>Lowest cell</dt>
-                            <dd :class="{ stale: !fresh(snap.bms.summary.q) }">{{ fmtVolts(snap.bms.summary.minMv) }}</dd>
+                            <dd :class="{ stale: !fresh(snap.bms.summary.q) }">{{ fmtVolts(snap.bms.summary.minMv) }} <QualityTag :rx="snap.bms.summary" /></dd>
                             <dt>Spread</dt>
                             <dd :class="{ stale: !fresh(snap.bms.summary.q) }">
                                 {{ snap.bms.summary.maxMv !== null && snap.bms.summary.minMv !== null ? `${snap.bms.summary.maxMv - snap.bms.summary.minMv} mV` : '--' }}
+                                <QualityTag :rx="snap.bms.summary" />
                             </dd>
                             <dt>HV+ / HV- sensor</dt>
                             <dd :class="{ stale: !fresh(snap.bms.current.q) }">
                                 {{ fmtAmps(snap.bms.current.hvPosMa) }} / {{ fmtAmps(snap.bms.current.hvNegMa) }}
+                                <QualityTag :rx="snap.bms.current" />
                             </dd>
                             <dt>Hottest cell sensor</dt>
                             <dd>
@@ -415,11 +424,12 @@ const legend = (t: Trace): CSSProperties => ({ borderTopColor: traceColor(t.colo
                             </dd>
                             <dt>Charge state</dt>
                             <dd :class="{ stale: !fresh(snap.bms.charge.q) }">
-                                {{ fresh(snap.bms.charge.q) && snap.bms.charge.state !== null ? CHARGE_STATES[snap.bms.charge.state] : 'No charge status' }}
+                                {{ fresh(snap.bms.charge.q) && snap.bms.charge.state !== null ? (CHARGE_STATES[snap.bms.charge.state] ?? 'Unknown') : 'No charge status' }}
                             </dd>
                             <dt>Precharge</dt>
                             <dd :class="{ stale: !fresh(snap.precharge.q) }">
-                                {{ snap.precharge.state !== null ? PRECHARGE_STATES[snap.precharge.state] : '--' }}
+                                {{ snap.precharge.state !== null ? (PRECHARGE_STATES[snap.precharge.state] ?? 'Unknown') : '--' }}
+                                <QualityTag :rx="snap.precharge" />
                             </dd>
                             <dt>Segments reporting</dt>
                             <dd>

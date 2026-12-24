@@ -87,7 +87,7 @@ const fields = computed(() => {
                 <div v-for="[key, value] in fields" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></div>
                 <template v-if="snap">
                     <div><dt>Monitor uptime at sample</dt><dd>{{ fmtElapsed(snap.tMs) }}</dd></div>
-                    <div><dt>CAN at sample</dt><dd>{{ snap.can.bitrate / 1000 }} kbit/s · {{ snap.can.busOff ? 'Bus off' : snap.can.errorPassive ? 'Error passive' : snap.can.receiving ? 'Receiving' : 'No traffic' }}</dd></div>
+                    <div><dt>CAN at sample</dt><dd>{{ snap.can.bitrate / 1000 }} kbit/s · {{ snap.can.receiving === null ? 'Unknown' : snap.can.busOff ? 'Bus off' : snap.can.errorPassive ? 'Error passive' : snap.can.receiving ? 'Receiving' : 'No traffic' }}</dd></div>
                     <div><dt>BMS I²C errors</dt><dd>{{ snap.bms.status.q === 'fresh' ? snap.bms.status.i2cErrors : '—' }}</dd></div>
                 </template>
             </dl>

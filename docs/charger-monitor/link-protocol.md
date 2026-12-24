@@ -15,7 +15,7 @@ and forwards anything the PC types to the STM32.
 ### ESP32 or PC -> STM32
 | Line | Meaning |
 |---|---|
-| `T,<unix ms>` | Set the RTC (sent by a browser when it connects; applied if the clock isn't set or is more than 2 s out). |
+| `T,<unix ms>` | Set the RTC (sent by a browser when it connects, and every 5 s until `rtc_valid`; applied if the clock isn't set or is more than 2 s out). |
 | `R,<id hex>,<E\|S>,<dlc>,<hex>` | Replay frame from the PC simulator. Applied to the model, never sent on CAN. Shown as REPLAY. |
 | `K,<key>` | Bench controls: `L+ L- LP R+ R- RP BACK MARK`. |
 

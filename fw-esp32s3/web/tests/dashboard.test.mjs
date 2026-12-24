@@ -129,7 +129,7 @@ test('overview and graphs share the latest history window and show device faults
     const snap = feed.snap.value
     const history = useRollingHistory(false)
     history.append(chartSample(snap))
-    const overview = await renderToString(createSSRApp(LiveView, { snap, history }))
+    const overview = await renderToString(createSSRApp(LiveView, { snap, history, live: true }))
     assert.ok(overview.includes('BMS FAULT'))
     assert.ok(overview.includes('role="alert"'))
     assert.equal(overview.match(/<td\b/g).length, 140)
@@ -144,7 +144,7 @@ test('overview and graphs share the latest history window and show device faults
 const { channelStats, decodeChannel, channelId } = await load('history/channel.ts')
 const { decode } = await load('history/rolling.ts')
 const { observations, rangeCsv } = await load('history/observations.ts')
-const { parseLog, buildSeries } = await load('history/log.ts')
+const { parseLog, buildSeries, snapshotAt, faultBits, prechargeFaultEvents } = await load('history/log.ts')
 
 test('CMD1 checks generation, channel, size and signed sensor sentinel', () => {
     const s = { segment: 4, channel: 17, temperature: true }
@@ -357,6 +357,33 @@ test('a normal charge shows no precharge faults, live or in the history', async 
     assert.deepEqual(welded.events.filter(e => e.kind === 'fault'), [{ x: 7, kind: 'fault', text: 'Precharge · ' + WELDED.join(', ') }])
 })
 
+const HEADER = 'H,schema,cm-log,1\nH,source,can\nH,columns,S,t_ms,min_cell_mv,sum_q,chg_q,chg_state,pre_q,pre_flags\n'
+
+test('session logs report charger and precharge faults but not a normal charge', () => {
+    const row = (s, q, state, flags) => `S,${s * 1000},4000,2,${q},${state},2,${flags}\n`
+    const log = parseLog('S0001.CSV', HEADER + 'E,0,PRECHARGE,Precheck,relays=0xC,flags=0x003D,AIR+ closed\n' +
+        row(0, 2, 1, CHARGING) + 'E,500,CHARGER,flags=0x19,Hardware failure\n' + row(1, 2, 1, CHARGING) +
+        'E,1200,PRECHARGE,Precheck,relays=0xC,flags=0x043D,AIR- open\nE,1300,PRECHARGE,Precheck,relays=0xC,flags=0x003D,\n' +
+        [2, 3, 4, 5, 6, 7, 8].map(s => row(s, 2, 2, CHARGING)).join(''))
+    assert.deepEqual(prechargeFaultEvents(log).map(e => [e.t, faultBits(e)]), [[1200, 1 << 10], [1300, 0], [7000, 0b11100]])
+    assert.deepEqual(log.events.map(faultBits), [null, 1, null, null])
+})
+
+test('a log cut short mid-record loses only that record', () => {
+    const whole = HEADER + 'S,0,4000,2,0,,0,\n'
+    for (const tail of ['S,1000,4', 'S,', 'S,10', 'E', 'C', 'C,1', 'S,1000,4000,2,0,,0,']) {
+        const log = parseLog('S0001.CSV', whole + tail)
+        assert.deepEqual([log.t.length, log.durationMs, log.closed], [1, 0, null], tail)
+    }
+})
+
+test('replay that starts mid-session marks the whole session', () => {
+    const log = parseLog('S0001.CSV', HEADER + 'S,0,4000,2,0,,0,\nE,500,SOURCE,replay\n')
+    assert.ok(log.replay)
+    assert.equal(snapshotAt(log, 0).source, 'replay')
+    assert.ok(!parseLog('S0001.CSV', HEADER + 'E,0,SOURCE,can\n').replay)
+})
+
 const J1 = (rtc, extra = {}) => JSON.stringify({
     v: 1, t: 1000, src: 'can', can: [250000, 1, 0, 0], rec: [3, 1, rtc], st: [2, 10, 0, 0], cur: [2, 10, 0, 0],
     sum: [2, 10, 4000, 4010, 20, 25], chg: [2, 10, 1], pre: [2, 10, 288, 288, CHARGING, 12, 1],
@@ -369,5 +396,40 @@ test('snapshots carry the STM32 fault verdict and version when it sends them', (
     assert.deepEqual([s.precharge.faults, s.firmware], [4, '9.9'])
     const old = decodeSnapshot(J1(1))
     assert.deepEqual([old.precharge.faults, old.firmware], [null, null])
+    assert.equal(ageSnapshot(s, 0, true).can.receiving, null)
+    assert.equal(decodeSnapshot(J1(1, { rec: [9, 1, 1] })).recording.state, 'unknown')
 })
 
+test('the clock is sent again until the monitor has it', t => {
+    let socket, now = 0
+    const sent = []
+    t.mock.method(globalThis, 'setInterval', () => 0)
+    t.mock.method(performance, 'now', () => now)
+    const original = globalThis.WebSocket
+    t.after(() => { globalThis.WebSocket = original })
+    globalThis.WebSocket = class { constructor() { socket = this } send(data) { sent.push(data[0]) } }
+    useLiveTelemetry({ connection() {}, wire() {} }, 'ws://test')
+    socket.onopen()
+    for (now = 500; now <= 11000; now += 500) socket.onmessage({ data: J1(0) })
+    assert.equal(sent.join(''), 'TTT')
+    for (; now <= 30000; now += 500) socket.onmessage({ data: J1(1) })
+    assert.equal(sent.length, 3)
+})
+
+test('stale readings are never shown as current', async t => {
+    const { default: PackView } = await load('views/PackView.vue')
+    const { default: ChannelDialog } = await load('components/ChannelDialog.vue')
+    const feed = mockFeed(t)
+    feed.setScenario('fault')
+    const render = snap => renderToString(createSSRApp(PackView, { snap, modelValue: 2 }))
+    assert.match(await render(feed.snap.value), /BMS FAULT: Overtemperature/)
+    const lost = await render(ageSnapshot(feed.snap.value, 5000))
+    assert.doesNotMatch(lost, /BMS FAULT: Overtemperature/)
+    assert.match(lost, /Fault state unknown/)
+
+    const history = useRollingHistory(false)
+    history.append(chartSample(feed.snap.value))
+    const dialog = live => renderToString(createSSRApp(ChannelDialog, { history, live, selection: { segment: 0, channel: 0, temperature: false } }))
+    assert.doesNotMatch(await dialog(true), /STALE/)
+    assert.match(await dialog(false), /STALE/)
+})

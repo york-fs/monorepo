@@ -18,7 +18,7 @@ const live = computed(() => p.value.q === 'fresh')
         <div class="block">
             <div class="card-head">Precharge <QualityTag :rx="p" /></div>
             <div class="state" :class="{ stale: !live }">
-                {{ have && p.state !== null ? PRECHARGE_STATES[p.state] : '--' }}
+                {{ have && p.state !== null ? (PRECHARGE_STATES[p.state] ?? 'Unknown') : '--' }}
             </div>
         </div>
         <div class="relays">

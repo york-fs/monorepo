@@ -35,7 +35,7 @@ const rec = computed(() => {
         case 'card-full':
             return { value: 'SD card full', cls: 'amber' }
         case 'unknown':
-            return { value: 'Unknown (no link)', cls: 'stale' }
+            return { value: 'Unknown', cls: 'stale' }
         default:
             return { value: 'No SD card', cls: 'stale' }
     }
@@ -46,6 +46,7 @@ const can = computed(() => {
     if (props.snap.source !== 'can')
         return { caption: `CAN (${props.snap.source === 'mock' ? 'mockup data' : 'PC replay'})`, value: props.snap.source === 'mock' ? 'MOCKUP' : 'REPLAY', cls: 'amber' }
     const caption = `CAN ${c.bitrate / 1000} kbit/s`
+    if (c.receiving === null) return { caption, value: 'Unknown', cls: 'stale' }
     if (c.busOff || c.errorPassive) return { caption, value: c.busOff ? 'Bus off' : 'Bus errors', cls: 'amber' }
     return { caption, value: c.receiving ? 'Receiving' : 'No traffic', cls: c.receiving ? '' : 'stale' }
 })

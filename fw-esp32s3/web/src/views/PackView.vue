@@ -27,9 +27,9 @@ const selected = defineModel<number>({ required: true })
 const o = computed(() => overview(props.snap))
 const seg = computed(() => props.snap.segments[selected.value])
 const cellMask = (1 << PACK.cells) - 1
-const flags = computed(() => (seg.value ? flagNames(seg.value.flags, SEGMENT_FLAGS) : []))
-/** Balancing and degraded flags come with the summary: only shown while it is fresh. */
+/** Fault, balancing and degraded flags come with the summary: only shown while it is fresh. */
 const summaryFresh = computed(() => seg.value?.summary.q === 'fresh')
+const flags = computed(() => (seg.value && summaryFresh.value ? flagNames(seg.value.flags, SEGMENT_FLAGS) : []))
 
 const cells = computed(() => {
     const g = seg.value
@@ -82,7 +82,7 @@ const cellRange = computed(() => {
             </div>
             <div class="facts">
                 <span v-if="flags.length" class="fault">BMS FAULT: {{ flags.join('; ') }}</span>
-                <span v-else-if="seg.summary.q === 'fresh'">No segment faults reported</span>
+                <span v-else-if="summaryFresh">No segment faults reported</span>
                 <span v-else class="stale">Fault state unknown</span>
                 <span v-if="cellRange" class="num">
                     Cells {{ fmtVolts(cellRange.lo) }} – {{ fmtVolts(cellRange.hi) }}, spread

@@ -6,7 +6,7 @@
  * drawing can follow the cursor. The original samples are kept untouched;
  * drawing load is bounded separately by decimate().
  */
-import { CELL_THERM_END, MASTER_FLAG_SEGMENT_ERROR, PACK } from '@/domain/names'
+import { CELL_THERM_END, ELCON_FAULT_MASK, MASTER_FLAG_SEGMENT_ERROR, PACK, isCharging, prechargeFaults } from '@/domain/names'
 import type { Quality, Rx, SegmentSnapshot, Snapshot } from '@/telemetry/model'
 
 export interface LogEvent {
@@ -27,6 +27,8 @@ export interface SessionLog {
     events: LogEvent[]
     closed: { t: number; reason: string; fields: string[] } | null
     rtcValid: boolean
+    /** Any part of it came from the PC simulator, not the CAN bus. */
+    replay: boolean
     /** Wall-clock ms at t = 0, from the header or a later RTC_SET event. */
     startUtcMs: number | null
     durationMs: number
@@ -49,7 +51,8 @@ export function parseLog(name: string, text: string): SessionLog {
     let columns: string[] = []
     const rows: string[] = []
 
-    for (const line of text.split('\n')) {
+    // Every record ends with a newline: a last line without one was cut short.
+    for (const line of text.slice(0, text.lastIndexOf('\n') + 1).split('\n')) {
         const l = line.replace(/\r$/, '')
         if (!l) continue
         if (l.startsWith('S,')) { rows.push(l); continue }
@@ -115,7 +118,8 @@ export function parseLog(name: string, text: string): SessionLog {
     }
 
     const last = Math.max(n ? (t[n - 1] ?? 0) : 0, events.at(-1)?.t ?? 0, closed?.t ?? 0)
-    return { name, header, t, cols, digits, events, closed, rtcValid, startUtcMs, durationMs: last }
+    const replay = header.get('source') === 'replay' || events.some((e) => e.type === 'SOURCE' && e.fields[0] === 'replay')
+    return { name, header, t, cols, digits, events, closed, rtcValid, replay, startUtcMs, durationMs: last }
 }
 
 const col = (log: SessionLog, name: string) => log.cols.get(name) ?? new Float64Array(log.t.length).fill(NaN)
@@ -353,7 +357,7 @@ export function snapshotAt(log: SessionLog, tMs: number): Snapshot | null {
     return {
         tMs,
         firmware: log.header.get('firmware') ?? null,
-        source: log.header.get('source') === 'replay' ? 'replay' : 'can',
+        source: log.replay ? 'replay' : 'can',
         can: { bitrate: 0, receiving: true, errorPassive: false, busOff: false },
         recording: { state: 'recording', session: Number(log.header.get('session') ?? 0), rtcValid: log.rtcValid },
         bms: {
@@ -389,15 +393,49 @@ export function snapshotAt(log: SessionLog, tMs: number): Snapshot | null {
 }
 
 /**
- * The fault bits a BMS_FLAGS / SEG_FLAGS event reports, or null for other
- * events. BMS SegmentError (bit 8) is left out: it only summarises the
- * segment flags, which have their own events.
+ * Precharge faults as PRE_FAULTS events, one per change. The logged PRECHARGE
+ * events are not enough: whether a closed AIR is a fault depends on the BMS
+ * charging, so an AIR that stays closed after a charge changes no flag.
+ */
+export function prechargeFaultEvents(log: SessionLog): LogEvent[] {
+    const out: LogEvent[] = []
+    const logged = log.events.filter((e) => e.type === 'PRECHARGE')
+    const q = col(log, 'pre_q'), flags = col(log, 'pre_flags'), chgQ = col(log, 'chg_q'), chg = col(log, 'chg_state')
+    const eventFlags = (e: LogEvent) => Number(e.fields[2]?.replace('flags=', ''))
+    let charging = -Infinity, last = 0, next = 0
+    const report = (t: number, raw: number) => {
+        const bits = prechargeFaults(raw, (t - charging) / 1000)
+        if (bits !== last) out.push({ t, type: 'PRE_FAULTS', fields: [String(bits)] })
+        last = bits
+    }
+    for (let k = 0; k < log.t.length; k++) {
+        const t = log.t[k]!
+        if (chgQ[k] === 2 && isCharging(chg[k])) charging = t
+        for (; next < logged.length && logged[next]!.t <= t; next++)
+            report(logged[next]!.t, eventFlags(logged[next]!))
+        if (q[k] === 2) report(t, flags[k]!)
+    }
+    for (; next < logged.length; next++) report(logged[next]!.t, eventFlags(logged[next]!))
+    return out
+}
+
+/**
+ * The fault bits an event reports, or null for other events. BMS SegmentError
+ * (bit 8) is left out: it only summarises the segment flags, which have their
+ * own events.
  */
 export function faultBits(e: LogEvent): number | null {
-    if (e.type !== 'BMS_FLAGS' && e.type !== 'SEG_FLAGS') return null
-    const flags = Number(e.type === 'SEG_FLAGS' ? e.fields[1] : e.fields[0])
-    if (!Number.isFinite(flags)) return null
-    return e.type === 'BMS_FLAGS' ? flags & ~(1 << MASTER_FLAG_SEGMENT_ERROR) : flags
+    const bits = (field: string | undefined, mask = 0xffff) => {
+        const flags = Number(field?.replace('flags=', ''))
+        return Number.isFinite(flags) ? flags & mask : null
+    }
+    switch (e.type) {
+        case 'BMS_FLAGS': return bits(e.fields[0], ~(1 << MASTER_FLAG_SEGMENT_ERROR))
+        case 'SEG_FLAGS': return bits(e.fields[1])
+        case 'CHARGER': return bits(e.fields[0], ELCON_FAULT_MASK)
+        case 'PRE_FAULTS': return bits(e.fields[0])
+        default: return null
+    }
 }
 
 /** Events worth a marker and a jump button. Whether a fault event is new or

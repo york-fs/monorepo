@@ -68,13 +68,19 @@ const ERRORS: Record<string, string> = {
 
 const query = ref('')
 const sort = ref('newest')
+/** File times are UTC. Without a clock the monitor stamps 2026-01-01 00:00 (get_fattime in diskio.cc). */
+function fileDate(date: string): string {
+    const t = new Date(date + 'Z')
+    if (date === '2026-01-01T00:00' || Number.isNaN(t.getTime())) return 'Clock not set'
+    return t.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+}
 const sessions = computed<Session[]>(() => {
     const byId = new Map<string, Session>()
     for (const f of files.value) {
         // A 0-byte file was interrupted before its first write: nothing to open.
         if (f.size === 0 && !f.open) continue
         const id = f.name.slice(0, 5)
-        const s = byId.get(id) ?? { id, date: f.date, open: false }
+        const s = byId.get(id) ?? { id, date: fileDate(f.date), open: false }
         if (f.name.endsWith('.CSV')) s.csv = f
         else s.can = f
         s.open ||= f.open
@@ -84,8 +90,8 @@ const sessions = computed<Session[]>(() => {
     return [...byId.values()].filter(s => [s.id, s.date, s.open ? 'recording' : 'ended'].join(' ').toLowerCase().includes(needle))
         .sort((a, b) => {
             if (sort.value === 'size') return (b.csv?.size ?? 0) - (a.csv?.size ?? 0)
-            if (sort.value === 'id') return b.id.localeCompare(a.id)
-            return (sort.value === 'oldest' ? 1 : -1) * a.date.localeCompare(b.date)
+            // Numbers only go up, and unlike dates they don't need the clock.
+            return (sort.value === 'oldest' ? 1 : -1) * a.id.localeCompare(b.id)
         })
 })
 
@@ -118,8 +124,8 @@ onMounted(refresh)
             <div class="actions">
                 <input v-model="query" placeholder="Session, date or status" aria-label="Search sessions" type="search" />
                 <select v-model="sort" aria-label="Sort sessions">
-                    <option value="newest">Newest date</option><option value="oldest">Oldest date</option>
-                    <option value="size">Largest CSV</option><option value="id">Highest session number</option>
+                    <option value="newest">Newest</option><option value="oldest">Oldest</option>
+                    <option value="size">Largest CSV</option>
                 </select>
                 <span class="note">{{ sessions.length }} sessions</span>
             </div>
@@ -140,7 +146,7 @@ onMounted(refresh)
                 <tbody>
                     <tr v-for="s in sessions" :key="s.id">
                         <td class="num">{{ s.id }}</td>
-                        <td class="num">{{ s.date.replace('T', ' ') }}</td>
+                        <td class="num">{{ s.date }}</td>
                         <td>
                             <span v-if="s.open" class="rec">Recording</span>
                             <span v-else>Ended</span>

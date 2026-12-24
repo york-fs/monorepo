@@ -66,7 +66,7 @@ export function decodeSnapshot(text: string, onHistory?: (sample: string) => voi
         firmware: w.fw ?? null,
         source: w.src,
         can: { bitrate: w.can[0], receiving: !!w.can[1], errorPassive: !!w.can[2], busOff: !!w.can[3] },
-        recording: { state: REC[w.rec[0]] ?? 'no-card', session: w.rec[1], rtcValid: !!w.rec[2] },
+        recording: { state: REC[w.rec[0]] ?? 'unknown', session: w.rec[1], rtcValid: !!w.rec[2] },
         bms: {
             status: { ...rx(w.st[0], w.st[1]), flags: w.st[2], i2cErrors: w.st[3] },
             current: { ...rx(w.cur[0], w.cur[1]), hvPosMa: w.cur[2], hvNegMa: w.cur[3] },
@@ -98,7 +98,7 @@ export function decodeSnapshot(text: string, onHistory?: (sample: string) => voi
  * The snapshot as it stands `extraMs` after it was received: every age grows
  * and anything past its timeout turns stale. Used when the feed stops, so the
  * page never shows an old value as fresh. Timeouts match shared/charger-monitor/cm_model.h.
- * Once the feed is lost, the recording state is unknown rather than its last value.
+ * Once the feed is lost, the recording and CAN states are unknown rather than their last values.
  */
 export function ageSnapshot(s: Snapshot, extraMs: number, linkLost = extraMs > LINK_SILENT_MS): Snapshot {
     if (extraMs <= 0 && !linkLost) return s
@@ -111,7 +111,7 @@ export function ageSnapshot(s: Snapshot, extraMs: number, linkLost = extraMs > L
     const FAST = 250, SEGMENT = 1500, CHARGE = 3000, ELCON = 3000
     return {
         ...s,
-        can: { ...s.can, receiving: false },
+        can: { ...s.can, receiving: linkLost ? null : false },
         recording: linkLost ? { ...s.recording, state: 'unknown' } : s.recording,
         bms: {
             status: { ...s.bms.status, ...age(s.bms.status, FAST) },

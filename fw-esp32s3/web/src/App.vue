@@ -106,7 +106,7 @@ async function loadFrom(name: string, url: string, expected?: number) {
     const controller = new AbortController()
     transfer = controller
     const started = performance.now()
-    loadMsg.value = `Loading ${name}...`
+    loadMsg.value = `Waiting for the monitor to send ${name} (one download at a time)...`
     loadError.value = null
     tab.value = 'sessions'
     try {
@@ -138,6 +138,7 @@ async function openFile(file: File) {
     cancel()
     tab.value = 'sessions'
     loadError.value = null
+    openLog.value = null // the viewer must not keep the old session's charts, even under the same name
     try {
         openLog.value = parseLog(file.name, await file.text())
     } catch (e) {
@@ -201,7 +202,7 @@ const linkSilent = computed(() => !mock.value && !!live?.linkSilent.value)
             :demo="mock?.scenario.value ?? null" :scenarios="scenarios" :saved="!!snapshotUrl"
             @toggle="toggleDemo" @scenario="select" :snap="snap" :history="rolling" :malformed="live?.malformed.value ?? 0" :age="live?.age.value ?? null" />
         <main v-else-if="tab !== 'sessions' && !snap" class="todo">Waiting for data from the charger monitor...</main>
-        <LiveView v-else-if="tab === 'live' && snap" :key="mock ? 'demo' : 'hardware'" :snap="snap" :history="rolling" @segment="openSegment" />
+        <LiveView v-else-if="tab === 'live' && snap" :key="mock ? 'demo' : 'hardware'" :snap="snap" :history="rolling" :live="connected && !linkSilent" @segment="openSegment" />
         <PackView v-else-if="tab === 'pack' && snap" v-model="segment" :snap="snap" />
         <main v-else-if="mock && live" class="todo">
             Demo data stays in this tab. Exit demo to view SD recordings.
