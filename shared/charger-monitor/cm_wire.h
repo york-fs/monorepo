@@ -22,7 +22,8 @@
  *  "seg":[ per drawn segment A-F:
  *     [q,age,flags,degraded,balance,[q,age x4 voltage groups],[q,age x3 temp groups],
  *      [16 cell mV],[24 thermistor C]] ],
- *  "pf":precharge fault bits,          cm_pre_faults(), optional for readers}
+ *  "pf":precharge fault bits,          cm_pre_faults(), optional for readers
+ *  "fw":"STM32 firmware version"}      optional for readers
  */
 #ifndef CM_WIRE_H
 #define CM_WIRE_H
@@ -44,6 +45,7 @@ typedef struct {
     uint8_t rec_state;
     uint32_t session;
     bool rtc_valid;
+    const char *fw_version; /* JSON-safe */
 } cm_wire_status_t;
 
 uint32_t cm_crc32(const void *data, size_t len);

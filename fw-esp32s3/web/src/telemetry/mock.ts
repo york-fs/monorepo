@@ -48,6 +48,7 @@ function snapshot(t: number, sc: Scenario): Snapshot {
     const ma = 2400 + Math.round(40 * Math.sin(t * 2))
     return {
         tMs: Math.round(t * 1000),
+        firmware: null,
         source: 'mock',
         can: { bitrate: 250_000, receiving: sc !== 'stale', errorPassive: false, busOff: false },
         recording: { state: 'recording', session: 12, rtcValid: true },

@@ -138,7 +138,7 @@ size_t cm_wire_snapshot(const cm_model_t *m, uint32_t now, const cm_wire_status_
         }
         put(&o, "]]");
     }
-    put(&o, "],\"pf\":%u}", cm_pre_faults(m, now));
+    put(&o, "],\"pf\":%u,\"fw\":\"%s\"}", cm_pre_faults(m, now), st->fw_version);
     if (o.overflow)
         return 0;
 

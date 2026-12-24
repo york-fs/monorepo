@@ -28,8 +28,9 @@ interface WireV1 {
     /** Added with STM32 0.5.0; older firmware leaves it out. */
     elc?: [number, number, Num, Num, number]
     seg: [number, number, number, number, number, number[], number[], Num[], Num[]][]
-    /** Precharge faults, from STM32 firmware that sends them. */
+    /** Precharge faults and firmware version, from STM32 firmware that sends them. */
     pf?: number
+    fw?: string
 }
 
 function pairs(a: number[]): Rx[] {
@@ -62,6 +63,7 @@ export function decodeSnapshot(text: string, onHistory?: (sample: string) => voi
     }))
     return {
         tMs: w.t,
+        firmware: w.fw ?? null,
         source: w.src,
         can: { bitrate: w.can[0], receiving: !!w.can[1], errorPassive: !!w.can[2], busOff: !!w.can[3] },
         recording: { state: REC[w.rec[0]] ?? 'no-card', session: w.rec[1], rtcValid: !!w.rec[2] },

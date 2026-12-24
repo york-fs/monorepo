@@ -48,16 +48,16 @@ Quality codes: 0 missing, 1 stale, 2 fresh. Age: ms, or -1 if never received. Ab
  "pre":[q,age,precharge_v,tractive_v,flags,relays,state],
  "elc":[q,age,out_dv,out_da,flags],      Elcon charger (0.5.0 on; optional for readers)
  "seg":[ A..F: [q,age,flags,degraded,balance,[q,age x4],[q,age x3],[16 mV],[24 C]] ],
- "pf":precharge flags that are faults (behaviour.md)}
+ "pf":precharge flags that are faults (behaviour.md), "fw":STM32 firmware version}
 ```
-Readers treat `elc` and `pf` as optional. About 1.7 KB, CRC-32 (zlib/IEEE) over the JSON text.
+Readers treat `elc`, `pf` and `fw` as optional. About 1.7 KB, CRC-32 (zlib/IEEE) over the JSON text.
 
 ## ESP32 web server (hotspot `yfscharger`, password `formulastudent`)
 | Path | |
 |---|---|
 | `/` and app routes | The web app, gzipped in flash (`fw-esp32s3/embed_web.py` -> `fw-esp32s3/main/web_assets.c`). |
 | `/ws` | WebSocket. Pushes every valid snapshot. Accepts `T,<unix ms>` from the browser. Echoes a text `P` heartbeat locally without sending it to the STM32. |
-| `/api/info` | `{"fw","monitor_version","snapshots_ok","snapshots_bad","last_snapshot_age_ms","history_capacity","detail_capacity","psram_free_bytes","heap_free_bytes","uptime_ms","uart_errors","uart_overflows","long_lines"}` |
+| `/api/info` | `{"fw","snapshots_ok","snapshots_bad","last_snapshot_age_ms","history_capacity","detail_capacity","psram_free_bytes","heap_free_bytes","uptime_ms","uart_errors","uart_overflows","long_lines"}` |
 | `/api/sessions` | `{"files":[{"name","size","date","open"}],"error"?}`, streamed one STM32 page at a time. With `error` the list may be partial: `nocard`, `busy` (a download held the link for 3 s), `timeout` or `error`. |
 | `/api/history` | CMH1 binary pages from the ESP32 rolling buffer. See below. |
 | `/api/sessions/S0001.CSV` | The file as an attachment, streamed chunk by chunk from a worker task, so the web server and live feed keep running. One download at a time. |
@@ -114,7 +114,6 @@ is unchanged. The browser merges WebSocket and HTTP by generation and second.
 The optional second PSRAM ring holds 7,200 records of 210 bytes (1,512,000 bytes).
 It uses the same first snapshot per second and generation as CMH1. The overview
 still works if detail allocation fails. Check `detail_capacity` in `/api/info`.
-The monitor version field stays empty until a U5 boot banner is observed.
 UART counters are ESP32 receive-side events since boot.
 
 `GET /api/history?channel=N&g=G` returns one channel, with optional exclusive

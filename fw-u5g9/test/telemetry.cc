@@ -40,13 +40,14 @@ TEST(Telemetry, WireAndDerived) {
     cm_wire_status_t status{};
     status.can_bitrate = 250000;
     status.replay = true;
+    status.fw_version = "1.2.3";
     char line[3072] = {0}, prefix[13];
     const size_t n = cm_wire_snapshot(&model, 1400, &status, line, sizeof line);
     ASSERT_TRUE(n > 12 && n < sizeof line && line[n - 1] == '\n');
     snprintf(prefix, sizeof prefix, "J1,%08lX,", (unsigned long)cm_crc32(line + 12, n - 13));
     ASSERT_TRUE(memcmp(prefix, line, 12) == 0);
     ASSERT_TRUE(strstr(line, "\"src\":\"replay\"") && strstr(line, "\"elc\":[2,0,2897,24,1]"));
-    ASSERT_TRUE(strstr(line, ",\"pf\":0}\n"));
+    ASSERT_TRUE(strstr(line, ",\"pf\":0,\"fw\":\"1.2.3\"}\n"));
     ASSERT_TRUE(cm_wire_snapshot(&model, 1400, &status, line, 30) == 0);
 }
 

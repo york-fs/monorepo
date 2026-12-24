@@ -352,6 +352,7 @@ export function snapshotAt(log: SessionLog, tMs: number): Snapshot | null {
     })
     return {
         tMs,
+        firmware: log.header.get('firmware') ?? null,
         source: log.header.get('source') === 'replay' ? 'replay' : 'can',
         can: { bitrate: 0, receiving: true, errorPassive: false, busOff: false },
         recording: { state: 'recording', session: Number(log.header.get('session') ?? 0), rtcValid: log.rtcValid },

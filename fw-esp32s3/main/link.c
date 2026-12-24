@@ -83,17 +83,8 @@ static int hexval(char c)
 static void handle_line(char *line, size_t len)
 {
     /* Also catches a reboot whose first received uptime exceeds the old one. */
-    if (strncmp(line, "# charger monitor ", 18) == 0) {
+    if (strncmp(line, "# charger monitor ", 18) == 0)
         history_reset();
-        const char *v = line + 18;
-        size_t n = strspn(v, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-+");
-        if (n && n < sizeof s_stats.monitor_version && v[n] == ' ') {
-            portENTER_CRITICAL(&stats_lock);
-            memcpy(s_stats.monitor_version, v, n);
-            s_stats.monitor_version[n] = 0;
-            portEXIT_CRITICAL(&stats_lock);
-        }
-    }
     /* File replies (listing, chunks, errors) go to whoever asked (files.c). */
     if (len > 3 && (memcmp(line, "L1,", 3) == 0 || memcmp(line, "D1,", 3) == 0 || memcmp(line, "E1,", 3) == 0)) {
         files_on_reply(line, len);

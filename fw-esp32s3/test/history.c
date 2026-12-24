@@ -8,7 +8,7 @@ int main(void)
 {
     cm_model_t m;
     cm_model_init(&m);
-    cm_wire_status_t status = {.session = 42, .rec_state = 3};
+    cm_wire_status_t status = {.session = 42, .rec_state = 3, .fw_version = "1.2.3"};
     cm_rx_t fresh = {.last_ms = 4000, .count = 1};
     m.elcon_rx = m.pre_rx = m.bms_charge_rx = m.bms_status_rx = fresh;
     m.charge_state = 1;

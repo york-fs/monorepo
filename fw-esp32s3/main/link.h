@@ -10,7 +10,6 @@ typedef struct {
     uint32_t snapshots_bad; /* CRC or format error */
     int64_t last_snapshot_us;
     uint32_t uart_errors, uart_overflows, long_lines;
-    char monitor_version[32];
 } link_stats_t;
 
 void link_start(void);

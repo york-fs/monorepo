@@ -41,6 +41,8 @@ export interface SegmentSnapshot {
 export interface Snapshot {
     /** Monitor uptime, ms. */
     tMs: number
+    /** STM32 firmware version, null if it didn't say. */
+    firmware: string | null
     /** Where the frames came from. Anything but 'can' is shown as such. */
     source: 'can' | 'replay' | 'mock'
     can: { bitrate: number; receiving: boolean; errorPassive: boolean; busOff: boolean }

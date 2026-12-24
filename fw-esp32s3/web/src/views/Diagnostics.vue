@@ -17,7 +17,7 @@ const props = defineProps<{
     age: number | null
 }>()
 interface Info {
-    fw: string; monitor_version: string; snapshots_ok: number; snapshots_bad: number; last_snapshot_age_ms: number
+    fw: string; snapshots_ok: number; snapshots_bad: number; last_snapshot_age_ms: number
     history_capacity: number; detail_capacity: number; heap_free_bytes: number; uptime_ms: number; psram_free_bytes: number
     uart_errors: number; uart_overflows: number; long_lines: number
 }
@@ -53,7 +53,7 @@ const fields = computed(() => {
     const i = info.value
     if (!i) return []
     return [
-        ['ESP32 firmware', i.fw], ['U5G9 firmware', i.monitor_version || 'Boot line not seen'],
+        ['ESP32 firmware', i.fw], ['U5G9 firmware', props.snap?.firmware ?? 'Unknown'],
         ['ESP32 uptime', fmtElapsed(i.uptime_ms)], ['Last valid UART snapshot', i.last_snapshot_age_ms < 0 ? 'Never' : i.last_snapshot_age_ms + ' ms ago'],
         ['Valid snapshots', i.snapshots_ok], ['Rejected snapshots', i.snapshots_bad],
         ['UART frame / parity errors', i.uart_errors], ['UART overflows', i.uart_overflows], ['Oversized lines', i.long_lines],

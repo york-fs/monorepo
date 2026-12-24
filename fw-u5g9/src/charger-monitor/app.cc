@@ -522,6 +522,7 @@ void app_poll(void) {
         ws.rec_state = static_cast<uint8_t>(logger_status()->state);
         ws.session = logger_status()->session;
         ws.rtc_valid = rtc_clock_valid();
+        ws.fw_version = CM_FW_VERSION;
         const size_t n = cm_wire_snapshot(&g_model, now, &ws, line, sizeof line);
         if (n) {
             link_send(line, static_cast<uint32_t>(n));

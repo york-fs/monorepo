@@ -117,10 +117,10 @@ static esp_err_t info_handler(httpd_req_t *req)
     const int64_t age_ms = ls.last_snapshot_us ? (esp_timer_get_time() - ls.last_snapshot_us) / 1000 : -1;
     char body[512];
     snprintf(body, sizeof body,
-             "{\"monitor_version\":\"%s\",\"uart_errors\":%lu,\"uart_overflows\":%lu,\"long_lines\":%lu,"
+             "{\"uart_errors\":%lu,\"uart_overflows\":%lu,\"long_lines\":%lu,"
              "\"fw\":\"%s\",\"snapshots_ok\":%lu,\"snapshots_bad\":%lu,\"last_snapshot_age_ms\":%lld,"
              "\"history_capacity\":%lu,\"detail_capacity\":%lu,\"heap_free_bytes\":%u,\"uptime_ms\":%lld,\"psram_free_bytes\":%u}",
-             ls.monitor_version, (unsigned long)ls.uart_errors, (unsigned long)ls.uart_overflows,
+             (unsigned long)ls.uart_errors, (unsigned long)ls.uart_overflows,
              (unsigned long)ls.long_lines, FW_VERSION,
              (unsigned long)ls.snapshots_ok, (unsigned long)ls.snapshots_bad, (long long)age_ms,
              (unsigned long)history_capacity(), (unsigned long)detail_capacity(),

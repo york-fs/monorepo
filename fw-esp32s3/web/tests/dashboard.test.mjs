@@ -32,7 +32,7 @@ after(() => vite.close())
 const load = path => vite.ssrLoadModule('/src/' + path)
 const { matrix } = await load('domain/matrix.ts')
 const { useMockTelemetry } = await load('telemetry/mock.ts')
-const { ageSnapshot, LINK_SILENT_MS } = await load('telemetry/wire.ts')
+const { ageSnapshot, decodeSnapshot, LINK_SILENT_MS } = await load('telemetry/wire.ts')
 const { useLiveTelemetry } = await load('telemetry/live.ts')
 const { useRollingHistory } = await load('history/rolling.ts')
 const { chartSample } = await load('history/chartSample.ts')
@@ -355,5 +355,19 @@ test('a normal charge shows no precharge faults, live or in the history', async 
     // The AIRs stay closed: a fault once the grace period is over, though no flag changed.
     const welded = observations(Array.from({ length: 10 }, (_, i) => at(i, i < 2 ? 2 : 3)))
     assert.deepEqual(welded.events.filter(e => e.kind === 'fault'), [{ x: 7, kind: 'fault', text: 'Precharge · ' + WELDED.join(', ') }])
+})
+
+const J1 = (rtc, extra = {}) => JSON.stringify({
+    v: 1, t: 1000, src: 'can', can: [250000, 1, 0, 0], rec: [3, 1, rtc], st: [2, 10, 0, 0], cur: [2, 10, 0, 0],
+    sum: [2, 10, 4000, 4010, 20, 25], chg: [2, 10, 1], pre: [2, 10, 288, 288, CHARGING, 12, 1],
+    seg: Array(6).fill([2, 10, 0, 0, 0, [2, 10, 2, 10, 2, 10, 2, 10], [2, 10, 2, 10, 2, 10], Array(16).fill(4000), Array(24).fill(25)]),
+    ...extra,
+})
+
+test('snapshots carry the STM32 fault verdict and version when it sends them', () => {
+    const s = decodeSnapshot(J1(1, { pf: 4, fw: '9.9' }))
+    assert.deepEqual([s.precharge.faults, s.firmware], [4, '9.9'])
+    const old = decodeSnapshot(J1(1))
+    assert.deepEqual([old.precharge.faults, old.firmware], [null, null])
 })
 
