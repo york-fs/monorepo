@@ -20,7 +20,7 @@ const bms = computed(() => {
     return { value: 'No data', live: false }
 })
 
-// Same words as the LCD header (stm32/App/ui.c).
+// Same words as the LCD header (ui.cc).
 const rec = computed(() => {
     const r = props.snap.recording
     switch (r.state) {

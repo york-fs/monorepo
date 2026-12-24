@@ -68,13 +68,6 @@ lv_obj_t *chip(lv_obj_t *parent, int right, uint32_t bg, const char *text) {
     lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
     return c;
 }
-
-void show(lv_obj_t *o, bool on) {
-    if (on)
-        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-}
 } // namespace
 
 void ui_segment_create(lv_obj_t *body) {
@@ -113,16 +106,7 @@ void ui_segment_update(const cm_model_t *m, uint32_t now, unsigned seg, unsigned
 
     const cm_quality_t q = cm_quality(&g->summary_rx, now, CM_TIMEOUT_SEGMENT_MS);
     if (q == CM_Q_FRESH && g->flags) {
-        unsigned first = 16, n = 0;
-        for (unsigned i = 16; i-- > 0;)
-            if (g->flags & (1u << i)) {
-                first = i;
-                n++;
-            }
-        if (n > 1) /* same convention as the charger: first fault, then how many more */
-            std::snprintf(b, sizeof b, "FAULT: %s +%u", cm_bms_segment_flag_name(first), n - 1);
-        else
-            std::snprintf(b, sizeof b, "FAULT: %s", cm_bms_segment_flag_name(first));
+        ui_fmt_fault(b, sizeof b, g->flags, cm_bms_segment_flag_name);
         ui_set_color(s_status, C_RED);
     } else if (q == CM_Q_STALE) {
         char age[12];
@@ -144,7 +128,7 @@ void ui_segment_update(const cm_model_t *m, uint32_t now, unsigned seg, unsigned
     for (unsigned i = 0; i < 8; i++) {
         const TagDef *d = &k_side[side][i];
         Tile *t = &s_tiles[i];
-        show(t->box, d->label != nullptr);
+        ui_show(t->box, d->label != nullptr);
         if (!d->label)
             continue;
         if (s_built_side != side)
@@ -165,8 +149,8 @@ void ui_segment_update(const cm_model_t *m, uint32_t now, unsigned seg, unsigned
         } else {
             ui_set_text(t->volt, "");
         }
-        show(t->deg, deg);
-        show(t->bal, bal);
+        ui_show(t->deg, deg);
+        ui_show(t->bal, bal);
         ui_set_border(t->box, deg ? C_AMBER : bal ? C_TEXT : C_BORDER, 2);
 
         b[0] = '\0';

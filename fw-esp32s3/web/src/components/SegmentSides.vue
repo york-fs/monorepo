@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import segmentSidesSvg from '@/assets/bms/segment-sides.svg?raw'
 import BoundSvg, { type SvgBinding } from './BoundSvg.vue'
-import { PACK, fmtVolts } from '@/domain/names'
+import { PACK, fmtVolts, thermistorLabel } from '@/domain/names'
 import type { Snapshot } from '@/telemetry/model'
 
 // Both faces of the selected segment (drawing from the monorepo dashboard).
@@ -12,7 +12,7 @@ const props = defineProps<{ snap: Snapshot; segment: number }>()
 
 // Drawing label per thermistor box, in BMS channel order 4-17 (provisional,
 // same order as the dashboard's THERMISTOR_INDEX).
-const THERM_LABELS = ['A-T1', 'A-T2', 'A-T3', 'A-T4', 'A-T5', 'A-T6', 'A-T7', 'B-T1', 'B-T2', 'B-T3', 'B-T4', 'B-T5', 'B-T6', 'B-T7']
+const THERM_LABELS = Array.from({ length: PACK.cellTherms }, (_, i) => thermistorLabel(PACK.balancerTherms + i))
 
 // Each busbar tag label names the cell it shows ("A1 · C0 (+)"): find them so a
 // balancing marker can be added to the right tag.

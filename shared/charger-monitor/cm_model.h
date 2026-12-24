@@ -34,7 +34,6 @@ extern "C" {
 #define CM_NODE_ELCON     0xE5u /* Elcon HK-J-440-10 charger (fw-f103/src/bms/elcon.hh) */
 
 /* Packet IDs. */
-#define CM_PKT_NODE_STATUS_1   0x100u /* any node: CAN rx/tx counts */
 #define CM_PKT_NODE_STATUS_2   0x101u /* any node: lost rx/tx counts */
 #define CM_PKT_NODE_STATUS_3   0x102u /* any node: uptime, MCU temp */
 #define CM_PKT_BMS_STATUS      0x200u /* node 0x03 */
@@ -130,7 +129,6 @@ typedef enum { CM_Q_MISSING, CM_Q_STALE, CM_Q_FRESH } cm_quality_t;
 #define CM_TIMEOUT_FAST_MS     250u  /* 20 ms and 50 ms groups */
 #define CM_TIMEOUT_SEGMENT_MS  1500u /* 500 ms groups */
 #define CM_TIMEOUT_CHARGE_MS   3000u /* ~1 s, only while the BMS is in charge mode */
-#define CM_TIMEOUT_NODE_MS     3000u
 #define CM_TIMEOUT_ELCON_MS    3000u /* charger status every ~1 s */
 
 cm_quality_t cm_quality(const cm_rx_t *rx, uint32_t now_ms, uint32_t timeout_ms);
@@ -138,8 +136,8 @@ uint32_t cm_age_ms(const cm_rx_t *rx, uint32_t now_ms);
 
 /* ---- Model --------------------------------------------------------------- */
 typedef struct {
-    cm_rx_t rx1, rx2, rx3;
-    uint32_t can_rx_count, can_tx_count, can_lost_rx, can_lost_tx;
+    cm_rx_t rx3;
+    uint32_t can_lost_rx, can_lost_tx;
     uint32_t uptime_ms;
     int8_t mcu_temp_c;
 } cm_node_status_t;
@@ -149,7 +147,6 @@ typedef struct {
     uint16_t flags;          /* enum cm_bms_segment_flag bits */
     uint16_t degraded;       /* bit n = cell n voltage degraded */
     uint16_t balance;        /* bit n = cell n balancer on */
-    uint16_t max_correction;
     cm_rx_t volt_rx[CM_SEG_VOLT_GROUPS];
     uint16_t cell_mv[CM_SEG_CELLS];     /* CM_MV_NONE = absent */
     cm_rx_t temp_rx[CM_SEG_TEMP_GROUPS];
@@ -184,7 +181,6 @@ typedef struct {
     uint16_t pre_flags;  /* enum cm_pre_flag bits */
     uint8_t pre_relays;  /* enum cm_pre_relay bits, 1 = closed */
     uint8_t pre_state;   /* enum cm_pre_state */
-    cm_node_status_t pre_node;
 
     /* Elcon charger, node 0xE5: its status frame is also its heartbeat */
     cm_rx_t elcon_rx;

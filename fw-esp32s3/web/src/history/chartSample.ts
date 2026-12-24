@@ -1,5 +1,5 @@
 import type { Quality, Snapshot } from '@/telemetry/model'
-import { CELL_THERM_END, PACK } from '@/domain/names'
+import { CELL_THERM_END, FITTED_CELL_MASK, PACK } from '@/domain/names'
 import type { Sample } from './rolling'
 
 const quality = (q: Quality) => q === 'fresh' ? 2 : q === 'stale' ? 1 : 0
@@ -15,7 +15,7 @@ export function chartSample(s: Snapshot): Sample {
         faults: [s.bms.status.q === 'fresh' ? s.bms.status.flags : 0,
             segments.reduce((bits, g) => bits | (g.summary.q === 'fresh' ? g.flags : 0), 0),
             s.precharge.q === 'fresh' ? s.precharge.flags : 0, s.charger.q === 'fresh' ? s.charger.flags : 0],
-        balance: segments.map(g => g.summary.q === 'fresh' ? g.balance & 0x3fff : -1),
+        balance: segments.map(g => g.summary.q === 'fresh' ? g.balance & FITTED_CELL_MASK : -1),
         detail: {
             mv: segments.flatMap(g => g.cellMv.slice(0, PACK.cells).map((v, i) => g.volt[i >> 2]?.q === 'fresh' ? v : null)),
             temp: segments.flatMap(g => g.thermC.slice(0, CELL_THERM_END).map((v, i) => g.temp[i >> 3]?.q === 'fresh' ? v : null).slice(PACK.balancerTherms)),

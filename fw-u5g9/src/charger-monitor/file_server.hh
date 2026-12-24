@@ -1,5 +1,5 @@
 /*
- * Session file access for the ESP32 (protocol v1, docs/link-protocol.md).
+ * Session file access for the ESP32 (protocol v1, docs/charger-monitor/link-protocol.md).
  * The STM32 stays the only reader/writer of the SD card; the ESP32 asks for a
  * listing or one bounded chunk at a time.
  *

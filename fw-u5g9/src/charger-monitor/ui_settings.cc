@@ -6,6 +6,7 @@
  * goes up a level or cancels the format confirmation.
  */
 #include <cstdio>
+#include <iterator>
 
 #include "logger.hh"
 #include "sd_card.hh"
@@ -27,13 +28,6 @@ lv_obj_t *s_confirm_box;
 lv_obj_t *s_logging, *s_log_state, *s_log_counts, *s_raw_btn, *s_raw_value;
 lv_obj_t *s_title;
 
-void show(lv_obj_t *o, bool on) {
-    if (on)
-        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-}
-
 lv_obj_t *panel(lv_obj_t *body) {
     lv_obj_t *p = ui_box(body, 0, 40, UI_W, UI_BODY_H - 40, C_BG);
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
@@ -54,6 +48,17 @@ void fmt_bytes(char *b, size_t n, uint64_t bytes) {
                       static_cast<unsigned long>(mb % 1024u * 10u / 1024u));
     else
         std::snprintf(b, n, "%lu MB", static_cast<unsigned long>(mb));
+}
+
+void fmt_recording(char *b, size_t n, const log_status_t *ls) {
+    static constexpr const char *text[] = {"No SD card: not recording", "SD card error: not recording",
+                                           "Waiting for BMS data",      nullptr,
+                                           "Formatting card",           "SD card full: not recording"};
+    static_assert(LOG_NO_CARD == 0 && LOG_RECORDING == 3 && std::size(text) == LOG_CARD_FULL + 1);
+    if (ls->state == LOG_RECORDING)
+        std::snprintf(b, n, "Recording session S%04lu", static_cast<unsigned long>(ls->session));
+    else
+        std::snprintf(b, n, "%s", text[ls->state]);
 }
 } // namespace
 
@@ -111,8 +116,7 @@ void ui_settings_create(lv_obj_t *body) {
 }
 
 /* ---- events ------------------------------------------------------------- */
-bool ui_settings_event(ui_event_t ev, uint32_t now) {
-    static_cast<void>(now);
+bool ui_settings_event(ui_event_t ev) {
     if (s_confirm) {
         if (ev == UI_EV_RIGHT_PRESS) {
             s_confirm = false;
@@ -149,7 +153,6 @@ bool ui_settings_event(ui_event_t ev, uint32_t now) {
         if (ev == UI_EV_RIGHT_PRESS) {
             const bool on = !settings_get()->raw_can_capture;
             s_result = settings_set_raw_can(on) ? nullptr : "Could not save the setting.";
-            logger_settings_changed();
             return true;
         }
         break;
@@ -179,15 +182,14 @@ void ui_settings_on_leave(void) {
 }
 
 /* ---- update ------------------------------------------------------------- */
-void ui_settings_update(uint32_t now) {
-    static_cast<void>(now);
+void ui_settings_update(void) {
     char b[96], f[24], t[24];
     const sd_info_t *sd = sd_card_info();
     const log_status_t *ls = logger_status();
 
-    show(s_menu, s_level == Level::Menu);
-    show(s_storage, s_level == Level::Storage);
-    show(s_logging, s_level == Level::Logging);
+    ui_show(s_menu, s_level == Level::Menu);
+    ui_show(s_storage, s_level == Level::Storage);
+    ui_show(s_logging, s_level == Level::Logging);
     ui_set_text(s_title, s_level == Level::Menu      ? "Settings"
                          : s_level == Level::Storage ? "Settings > Storage"
                                                      : "Settings > Logging");
@@ -202,27 +204,8 @@ void ui_settings_update(uint32_t now) {
     }
     ui_set_text(s_item_sub[0], sd_text ? sd_text : b);
     /* Recording status moved here from the header (Finn 18/11/2026; the header keeps a REC tag). */
-    char rec[32];
-    switch (ls->state) {
-    case LOG_RECORDING:
-        std::snprintf(rec, sizeof rec, "Recording S%04lu", static_cast<unsigned long>(ls->session));
-        break;
-    case LOG_WAITING:
-        std::snprintf(rec, sizeof rec, "Waiting for BMS");
-        break;
-    case LOG_FORMATTING:
-        std::snprintf(rec, sizeof rec, "Formatting card");
-        break;
-    case LOG_CARD_ERROR:
-        std::snprintf(rec, sizeof rec, "SD card error");
-        break;
-    case LOG_CARD_FULL:
-        std::snprintf(rec, sizeof rec, "SD card full");
-        break;
-    default:
-        std::snprintf(rec, sizeof rec, "No SD card");
-        break;
-    }
+    char rec[40];
+    fmt_recording(rec, sizeof rec, ls);
     std::snprintf(b, sizeof b, "%s    Raw CAN capture: %s", rec, settings_get()->raw_can_capture ? "On" : "Off");
     ui_set_text(s_item_sub[1], b);
     for (unsigned i = 0; i < 2; i++)
@@ -253,30 +236,10 @@ void ui_settings_update(uint32_t now) {
     ui_set_color(s_sd_state, sd->state == SD_READY ? C_TEXT : sd->state == SD_ERROR ? C_AMBER : C_STALE);
     ui_set_focus(s_format_btn, true); /* the only control on this page: always focused */
     ui_set_text(s_storage_msg, s_result && s_level == Level::Storage ? s_result : "Press right knob to format.");
-    show(s_confirm_box, s_confirm);
+    ui_show(s_confirm_box, s_confirm);
 
     /* Logging. */
-    switch (ls->state) {
-    case LOG_RECORDING:
-        std::snprintf(b, sizeof b, "Recording session S%04lu", static_cast<unsigned long>(ls->session));
-        break;
-    case LOG_WAITING:
-        std::snprintf(b, sizeof b, "Waiting for BMS data");
-        break;
-    case LOG_FORMATTING:
-        std::snprintf(b, sizeof b, "Formatting card");
-        break;
-    case LOG_CARD_ERROR:
-        std::snprintf(b, sizeof b, "SD card error: not recording");
-        break;
-    case LOG_CARD_FULL:
-        std::snprintf(b, sizeof b, "SD card full: not recording");
-        break;
-    default:
-        std::snprintf(b, sizeof b, "No SD card: not recording");
-        break;
-    }
-    ui_set_text(s_log_state, b);
+    ui_set_text(s_log_state, rec);
     if (ls->session)
         std::snprintf(b, sizeof b, "%lu records, %lu dropped%s", static_cast<unsigned long>(ls->records),
                       static_cast<unsigned long>(ls->dropped), ls->raw_can ? ", raw CAN on" : "");

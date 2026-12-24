@@ -1,5 +1,5 @@
 /*
- * Session recording to microSD (schema: docs/log-format.md, cm-log v1).
+ * Session recording to microSD (schema: docs/charger-monitor/log-format.md, cm-log v1).
  *
  * Policy (Finn, 17/11/2026):
  *   - a session starts at the first fresh BMS status;
@@ -50,14 +50,14 @@ uint32_t logger_mark(uint32_t now_ms);
 /* The RTC was set from a browser while recording. */
 void logger_rtc_set(uint32_t now_ms);
 
-/* Raw CAN setting changed: applies from the next session. */
-void logger_settings_changed(void);
-
 /* Closes any session and stops recording. The state reads LOG_FORMATTING from
  * here on, so the LCD and web can show it before logger_format() blocks. */
 void logger_prepare_format(uint32_t now_ms);
 
 /* Formats the card. Returns true on success. */
 bool logger_format(void);
+
+/* Session number of a session file name ("S0012.CSV" / "S0012.CAN"), else 0. */
+uint32_t logger_session_of(const char *name);
 
 const log_status_t *logger_status(void);

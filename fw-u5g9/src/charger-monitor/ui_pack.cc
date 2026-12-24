@@ -22,13 +22,6 @@ struct Tile {
 
 Tile s_tiles[CM_PACK_DRAWN_SEGMENTS];
 lv_obj_t *s_cover;
-
-unsigned popcount16(uint16_t v) {
-    unsigned n = 0;
-    for (; v; v &= static_cast<uint16_t>(v - 1u))
-        n++;
-    return n;
-}
 } // namespace
 
 void ui_pack_create(lv_obj_t *body) {
@@ -115,18 +108,17 @@ void ui_pack_update(const cm_model_t *m, uint32_t now, unsigned selected) {
             bg = 0xFBE9E9;
             border = ink = C_RED;
             /* Flag names are in the banner and on the detail page; keep the tile short. */
-            const unsigned n = popcount16(g->flags);
-            std::snprintf(b, sizeof(b), n == 1 ? "FAULT" : "%u FAULTS", n);
+            const int n = __builtin_popcount(g->flags);
+            std::snprintf(b, sizeof(b), n == 1 ? "FAULT" : "%d FAULTS", n);
             state = b;
         } else if (degraded) {
             border = ink = C_AMBER;
-            std::snprintf(b, sizeof(b), "! %u degraded", popcount16(degraded));
+            std::snprintf(b, sizeof(b), "! %d degraded", __builtin_popcount(degraded));
             state = b;
         } else if (!all_fresh) {
             state = "Partial data";
         } else if (g->balance) {
-            std::snprintf(b, sizeof(b), "BAL %u cells",
-                          popcount16(static_cast<uint16_t>(g->balance & ((1u << CM_PACK_CELLS) - 1u))));
+            std::snprintf(b, sizeof(b), "BAL %d cells", __builtin_popcount(g->balance & ((1u << CM_PACK_CELLS) - 1u)));
             state = b;
         }
         if (fitted && q == CM_Q_FRESH && !(g->flags & (1u << CM_SF_DISCONNECTED)))

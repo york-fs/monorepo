@@ -7,6 +7,7 @@ import {
     ELCON_FAULT_MASK,
     ELCON_FLAGS,
     CART_PRE_FLAGS,
+    FITTED_CELL_MASK,
     PRECHARGE_FLAGS,
     fmtAge,
     MASTER_FLAG_SEGMENT_ERROR,
@@ -29,8 +30,6 @@ export interface Overview {
     degradedCells: number
     balancingCells: number
 }
-
-const FITTED_CELL_MASK = (1 << PACK.cells) - 1
 
 export function overview(s: Snapshot): Overview {
     const o: Overview = { segmentsReporting: 0, hottest: null, tempSegments: 0, degradedCells: 0, balancingCells: 0 }

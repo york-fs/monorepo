@@ -112,9 +112,10 @@ void sb(Sb *b, const char *fmt, ...) {
         b->len = b->len + static_cast<size_t>(n) < b->size ? b->len + static_cast<size_t>(n) : b->size - 1;
 }
 
+/* The logged codes are the enum values. */
+static_assert(CM_Q_MISSING == 0 && CM_Q_STALE == 1 && CM_Q_FRESH == 2);
 int q_code(const cm_rx_t *rx, uint32_t now, uint32_t timeout) {
-    const cm_quality_t q = cm_quality(rx, now, timeout);
-    return q == CM_Q_FRESH ? 2 : q == CM_Q_STALE ? 1 : 0;
+    return cm_quality(rx, now, timeout);
 }
 
 const char *q_name(int q) {
@@ -346,32 +347,18 @@ void card_full(void) {
     s_st.state = LOG_CARD_FULL;
 }
 
-/* Session number of a session file name ("S0012.CSV" / "S0012.CAN"), or 0. */
-uint32_t session_of(const char *name) {
-    if (std::strlen(name) != 9 || name[0] != 'S' || name[5] != '.' ||
-        (std::strcmp(name + 6, "CSV") != 0 && std::strcmp(name + 6, "CAN") != 0))
-        return 0;
-    uint32_t n = 0;
-    for (int i = 1; i < 5; i++) {
-        if (name[i] < '0' || name[i] > '9')
-            return 0;
-        n = n * 10u + static_cast<uint32_t>(name[i] - '0');
-    }
-    return n;
-}
-
 /* Delete the oldest completed session (.CSV and .CAN): never the one being
  * recorded or the one the ESP32 is downloading. Returns false if there was
  * nothing to delete or the delete failed. */
 bool prune_oldest_session(void) {
-    const uint32_t busy = session_of(file_server_open_name());
+    const uint32_t busy = logger_session_of(file_server_open_name());
     uint32_t oldest = 0;
     DIR dir;
     FILINFO fi;
     if (f_opendir(&dir, k_log_dir) != FR_OK)
         return false;
     while (f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
-        const uint32_t n = session_of(fi.fname);
+        const uint32_t n = logger_session_of(fi.fname);
         if (!n || n == busy || ((s_csv_open || s_card_full) && n == s_st.session))
             continue;
         if (!oldest || n < oldest)
@@ -481,7 +468,7 @@ uint32_t next_session_number(void) {
     if (f_opendir(&dir, k_log_dir) != FR_OK)
         return 1;
     while (f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
-        const uint32_t n = session_of(fi.fname);
+        const uint32_t n = logger_session_of(fi.fname);
         if (n > max)
             max = n;
     }
@@ -489,7 +476,7 @@ uint32_t next_session_number(void) {
     return max + 1;
 }
 
-void open_session(const cm_model_t *m, uint32_t now, bool replay) {
+void open_session(uint32_t now, bool replay) {
     FRESULT r = f_mkdir(k_log_dir);
     if (r == FR_DENIED && prune_oldest_session()) /* FR_DENIED: no free cluster */
         r = f_mkdir(k_log_dir);
@@ -541,7 +528,6 @@ void open_session(const cm_model_t *m, uint32_t now, bool replay) {
                           static_cast<unsigned long>(n));
         ring_put(&s_can_ring, hdr, static_cast<uint32_t>(k));
     }
-    (void)m;
     s_st.state = LOG_RECORDING;
 }
 } // namespace
@@ -571,7 +557,7 @@ void logger_poll(const cm_model_t *m, uint32_t now, bool replay) {
                                            : LOG_WAITING;
         if (s_st.state == LOG_WAITING && cm_quality(&m->bms_status_rx, now, CM_TIMEOUT_FAST_MS) == CM_Q_FRESH) {
             s_last_bms_fresh = now;
-            open_session(m, now, replay);
+            open_session(now, replay);
         }
         if (!s_csv_open)
             return;
@@ -640,8 +626,17 @@ void logger_rtc_set(uint32_t now) {
     csv("E,%lu,RTC_SET,%s\n", static_cast<unsigned long>(rel(now)), iso);
 }
 
-void logger_settings_changed(void) {
-    /* raw CAN applies from the next session: nothing to do now */
+uint32_t logger_session_of(const char *name) {
+    if (std::strlen(name) != 9 || name[0] != 'S' || name[5] != '.' ||
+        (std::strcmp(name + 6, "CSV") != 0 && std::strcmp(name + 6, "CAN") != 0))
+        return 0;
+    uint32_t n = 0;
+    for (int i = 1; i < 5; i++) {
+        if (name[i] < '0' || name[i] > '9')
+            return 0;
+        n = n * 10u + static_cast<uint32_t>(name[i] - '0');
+    }
+    return n;
 }
 
 void logger_prepare_format(uint32_t now) {

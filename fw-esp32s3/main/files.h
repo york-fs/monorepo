@@ -1,5 +1,5 @@
 /* Session files on the STM32's SD card, fetched over the link (protocol v1,
- * docs/link-protocol.md). The STM32 stays the only SD reader/writer. */
+ * docs/charger-monitor/link-protocol.md). The STM32 stays the only SD reader/writer. */
 #pragma once
 
 #include <stdbool.h>

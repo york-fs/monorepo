@@ -5,16 +5,6 @@
 
 #include "cm_pack.h"
 
-static unsigned popcount16(uint16_t v)
-{
-    unsigned n = 0;
-    while (v) {
-        v &= (uint16_t)(v - 1u);
-        n++;
-    }
-    return n;
-}
-
 void cm_overview(const cm_model_t *m, uint32_t now, cm_overview_t *o)
 {
     memset(o, 0, sizeof(*o));
@@ -27,10 +17,8 @@ void cm_overview(const cm_model_t *m, uint32_t now, cm_overview_t *o)
         if (summary_fresh) {
             if (!(g->flags & (1u << CM_SF_DISCONNECTED)))
                 o->segments_reporting++;
-            o->degraded_cells += (uint16_t)popcount16(g->degraded & fitted_cells);
-            o->balancing_cells += (uint16_t)popcount16(g->balance & fitted_cells);
-            if (g->flags)
-                o->faulted_segments_mask |= (uint8_t)(1u << s);
+            o->degraded_cells += (uint16_t)__builtin_popcount(g->degraded & fitted_cells);
+            o->balancing_cells += (uint16_t)__builtin_popcount(g->balance & fitted_cells);
         }
 
         bool all_temp_fresh = true;

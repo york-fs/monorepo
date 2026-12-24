@@ -55,6 +55,24 @@ void ui_set_focus(lv_obj_t *o, bool focused) {
     lv_obj_set_style_outline_pad(o, 1, 0);
 }
 
+void ui_show(lv_obj_t *o, bool on) {
+    if (on)
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_fmt_fault(char *b, size_t n, uint16_t flags, const char *(*name)(unsigned)) {
+    if (!flags)
+        return;
+    const char *first = name(static_cast<unsigned>(__builtin_ctz(flags)));
+    const int more = __builtin_popcount(flags) - 1;
+    if (more)
+        std::snprintf(b, n, "FAULT: %s +%d", first, more);
+    else
+        std::snprintf(b, n, "FAULT: %s", first);
+}
+
 void ui_fmt_age(char *b, size_t n, uint32_t age_ms) {
     const uint32_t s = age_ms / 1000u;
     if (s < 60u)

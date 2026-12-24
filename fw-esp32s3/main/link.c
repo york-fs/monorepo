@@ -10,10 +10,12 @@
  */
 #include "link.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "driver/uart.h"
 #include "driver/usb_serial_jtag.h"
+#include "esp_rom_crc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "files.h"
@@ -47,37 +49,13 @@ static void count(uint32_t *counter)
     portEXIT_CRITICAL(&stats_lock);
 }
 
-static void uart_stats_task(void *arg)
+static void count_uart_events(void)
 {
     uart_event_t event;
-    for (;;) {
-        if (!xQueueReceive(uart_events, &event, portMAX_DELAY)) continue;
+    while (xQueueReceive(uart_events, &event, 0)) {
         if (event.type == UART_FRAME_ERR || event.type == UART_PARITY_ERR) count(&s_stats.uart_errors);
         if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL) count(&s_stats.uart_overflows);
     }
-}
-
-/* Standard (zlib/IEEE) CRC-32, same as shared/charger-monitor/cm_wire.c on the STM32. */
-uint32_t link_crc32(const uint8_t *p, size_t len)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    while (len--) {
-        crc ^= *p++;
-        for (int k = 0; k < 8; k++)
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    }
-    return ~crc;
-}
-
-static int hexval(char c)
-{
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    return -1;
 }
 
 static void handle_line(char *line, size_t len)
@@ -92,18 +70,11 @@ static void handle_line(char *line, size_t len)
     }
     if (len < 13 || memcmp(line, "J1,", 3) != 0 || line[11] != ',')
         return;
-    uint32_t want = 0;
-    for (int i = 3; i < 11; i++) {
-        const int v = hexval(line[i]);
-        if (v < 0) {
-            count(&s_stats.snapshots_bad);
-            return;
-        }
-        want = (want << 4) | (uint32_t)v;
-    }
+    char *end;
+    const uint32_t want = strtoul(line + 3, &end, 16);
     const char *json = line + 12;
     const size_t json_len = len - 12;
-    if (link_crc32((const uint8_t *)json, json_len) != want) {
+    if (end != line + 11 || esp_rom_crc32_le(0, (const uint8_t *)json, json_len) != want) {
         count(&s_stats.snapshots_bad);
         return;
     }
@@ -128,6 +99,7 @@ static void stm32_to_pc_task(void *arg)
             continue;
         const int extra = uart_read_bytes(LINK_UART, buf + 1, sizeof buf - 1, 0);
         const int n = 1 + (extra > 0 ? extra : 0);
+        count_uart_events();
         usb_serial_jtag_write_bytes(buf, (size_t)n, 0); /* dropped if no PC is reading */
         for (int i = 0; i < n; i++) {
             const char c = (char)buf[i];
@@ -185,7 +157,6 @@ void link_start(void)
     usb.rx_buffer_size = 16384;
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
 
-    ESP_ERROR_CHECK(xTaskCreate(uart_stats_task, "uart-stats", 2048, NULL, 11, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
-    xTaskCreate(stm32_to_pc_task, "stm2pc", 6144, NULL, 12, NULL);
-    xTaskCreate(pc_to_stm32_task, "pc2stm", 4096, NULL, 10, NULL);
+    configASSERT(xTaskCreate(stm32_to_pc_task, "stm2pc", 6144, NULL, 12, NULL) == pdPASS);
+    configASSERT(xTaskCreate(pc_to_stm32_task, "pc2stm", 4096, NULL, 10, NULL) == pdPASS);
 }

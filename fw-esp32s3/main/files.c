@@ -12,6 +12,7 @@
 #include "link.h"
 #include "web.h"
 #include "cm_file_protocol.h"
+#include "esp_rom_crc.h"
 #include "mbedtls/base64.h"
 
 #define REPLY_WAIT  pdMS_TO_TICKS(1000)
@@ -196,7 +197,7 @@ static int read_reply(const char *name, unsigned long offset, uint8_t *out)
     size_t got = 0;
     const char *b64 = response + pos;
     if (mbedtls_base64_decode(out, CM_FILE_MAX_BYTES, &got, (const unsigned char *)b64, strlen(b64)) != 0 ||
-        got != len || link_crc32(out, got) != crc) return READ_FAILED;
+        got != len || esp_rom_crc32_le(0, out, got) != crc) return READ_FAILED;
     return (int)got;
 }
 
@@ -276,8 +277,9 @@ void files_start(void)
     s_replies = xMessageBufferCreate(2 * CM_FILE_REPLY_SIZE + 32);
     s_txn = xSemaphoreCreateMutex();
     s_lists = xQueueCreate(2, sizeof(httpd_req_t *));
-    ESP_ERROR_CHECK(s_lists && xTaskCreate(list_worker, "files", 5120, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     s_downloads = xQueueCreate(1, sizeof(httpd_req_t *));
+    configASSERT(s_replies && s_txn && s_lists && s_downloads);
     /* Lower priority than the link task: recording and live data come first. */
-    xTaskCreate(download_worker, "download", 6144, NULL, 5, NULL);
+    configASSERT(xTaskCreate(list_worker, "files", 5120, NULL, 5, NULL) == pdPASS);
+    configASSERT(xTaskCreate(download_worker, "download", 6144, NULL, 5, NULL) == pdPASS);
 }

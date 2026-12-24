@@ -37,20 +37,11 @@ void cm_model_init(cm_model_t *m)
 static bool apply_node_status(cm_node_status_t *n, uint32_t packet, const cm_frame_t *f)
 {
     switch (packet) {
-    case CM_PKT_NODE_STATUS_1:
-        if (f->dlc < 8) return false;
-        n->can_rx_count = be32(&f->data[0]);
-        n->can_tx_count = be32(&f->data[4]);
-        touch(&n->rx1, f->t_ms);
-        return true;
     case CM_PKT_NODE_STATUS_2:
-        if (f->dlc < 8) return false;
         n->can_lost_rx = be32(&f->data[0]);
         n->can_lost_tx = be32(&f->data[4]);
-        touch(&n->rx2, f->t_ms);
         return true;
     case CM_PKT_NODE_STATUS_3:
-        if (f->dlc < 5) return false;
         n->uptime_ms = be32(&f->data[0]);
         n->mcu_temp_c = (int8_t)f->data[4];
         touch(&n->rx3, f->t_ms);
@@ -63,12 +54,10 @@ static bool apply_node_status(cm_node_status_t *n, uint32_t packet, const cm_fra
 /* Minimum data length of each decoded message, or 0 if not one we decode. */
 static uint8_t needed_len(uint32_t node, uint32_t packet)
 {
-    if (packet == CM_PKT_NODE_STATUS_1 || packet == CM_PKT_NODE_STATUS_2)
-        return 8;
-    if (packet == CM_PKT_NODE_STATUS_3)
-        return 5;
     if (node == CM_NODE_BMS) {
         switch (packet) {
+        case CM_PKT_NODE_STATUS_2: return 8;
+        case CM_PKT_NODE_STATUS_3: return 5;
         case CM_PKT_BMS_STATUS: return 6;
         case CM_PKT_BMS_CURRENT: return 8;
         case CM_PKT_BMS_SUMMARY: return 6;
@@ -129,7 +118,6 @@ static bool apply_bms(cm_model_t *m, uint32_t packet, uint32_t sub, const cm_fra
         s->flags = be16(&d[0]);
         s->degraded = be16(&d[2]);
         s->balance = be16(&d[4]);
-        s->max_correction = be16(&d[6]);
         touch(&s->summary_rx, f->t_ms);
         return true;
     case CM_PKT_SEG_VOLTAGE:
@@ -172,13 +160,8 @@ bool cm_model_apply(cm_model_t *m, const cm_frame_t *f)
     }
 
     bool ok = false;
-    if (packet >= CM_PKT_NODE_STATUS_1 && packet <= CM_PKT_NODE_STATUS_3) {
-        if (node == CM_NODE_BMS)
-            ok = apply_node_status(&m->bms_node, packet, f);
-        else if (node == CM_NODE_PRECHARGE)
-            ok = apply_node_status(&m->pre_node, packet, f);
-    } else if (node == CM_NODE_BMS) {
-        ok = apply_bms(m, packet, sub, f);
+    if (node == CM_NODE_BMS) {
+        ok = apply_node_status(&m->bms_node, packet, f) || apply_bms(m, packet, sub, f);
     } else if (node == CM_NODE_PRECHARGE) {
         m->pre_precharge_v = be16(&f->data[0]);
         m->pre_tractive_v = be16(&f->data[2]);

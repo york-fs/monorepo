@@ -51,6 +51,11 @@ void ui_set_border(lv_obj_t *o, uint32_t c, int width);
  * its state colour (fault red, degraded amber) and nothing inside moves. */
 void ui_set_focus(lv_obj_t *o, bool focused);
 
+void ui_show(lv_obj_t *o, bool on);
+
+/* "FAULT: <first flag>", with " +n" when there are more. */
+void ui_fmt_fault(char *b, size_t n, uint16_t flags, const char *(*name)(unsigned));
+
 /* Compact age: "42 s", "59m", "23h", "12d" (at most 4 characters + unit). */
 void ui_fmt_age(char *b, size_t n, uint32_t age_ms);
 

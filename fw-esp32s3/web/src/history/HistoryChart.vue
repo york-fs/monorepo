@@ -18,7 +18,7 @@ import {
     type Plugin,
 } from 'chart.js'
 import zoomPlugin from 'chartjs-plugin-zoom'
-import { decimate, type Point } from './log'
+import { decimate, fmtElapsed, type Point } from './log'
 
 declare module 'chart.js' {
     interface InteractionModeMap {
@@ -162,13 +162,6 @@ function fmtTime(seconds: number) {
     if (timeFormat.value === 'h:mm') return `${h}:${pad(m)}`
     return `${h}:${pad(m)}:${pad(sec)}`
 }
-/** Tooltip time, always to the second. */
-function fmtExact(seconds: number) {
-    const s = Math.max(0, Math.floor(seconds))
-    const h = Math.floor(s / 3600)
-    return h ? `${h}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`
-}
-
 /** A reading with a gap on both sides has no line to show it, so it needs a dot. */
 function dots(points: Point[]) {
     const radius = points.map((p, i) => p.y !== null && (points[i - 1]?.y ?? null) === null && (points[i + 1]?.y ?? null) === null ? 2 : 0)
@@ -340,10 +333,10 @@ const options = computed<ChartOptions<'line'>>(() => ({
                 // Decimated traces keep different points, so each value can come
                 // from a slightly different time: the title is the newest, and a
                 // value from another second says when it is from.
-                title: (items) => fmtExact(Math.max(...items.map((i) => i.parsed.x ?? 0))),
+                title: (items) => fmtElapsed(1000 * Math.max(...items.map((i) => i.parsed.x ?? 0))),
                 label: (item) => {
                     const newest = Math.max(...(item.chart.tooltip?.dataPoints ?? [item]).map((i) => i.parsed.x ?? 0))
-                    const when = Math.floor(newest) - Math.floor(item.parsed.x ?? 0) >= 1 ? ` (at ${fmtExact(item.parsed.x ?? 0)})` : ''
+                    const when = Math.floor(newest) - Math.floor(item.parsed.x ?? 0) >= 1 ? ` (at ${fmtElapsed(1000 * (item.parsed.x ?? 0))})` : ''
                     return `${item.dataset.label}: ${item.parsed.y === null ? '--' : item.parsed.y.toFixed(props.yDecimals)} ${props.unit}${when}`
                 },
             },

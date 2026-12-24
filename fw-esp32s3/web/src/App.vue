@@ -87,7 +87,7 @@ function toggleDemo() {
     } else select('live')
 }
 
-/* ---- session viewer (Stage 5) ---- */
+/* ---- session viewer ---- */
 const openLog = shallowRef<SessionLog | null>(null)
 /** Progress while a session downloads; null when idle. */
 const loadMsg = ref<string | null>(null)

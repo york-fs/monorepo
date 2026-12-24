@@ -30,7 +30,6 @@ typedef struct {
     /* From fresh segment summaries of fitted segments. */
     uint16_t degraded_cells;
     uint16_t balancing_cells;
-    uint8_t faulted_segments_mask; /* bit n = segment n has BMS segment flags set */
 } cm_overview_t;
 
 void cm_overview(const cm_model_t *m, uint32_t now_ms, cm_overview_t *out);

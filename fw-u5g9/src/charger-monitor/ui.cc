@@ -97,16 +97,7 @@ void update_charger(const cm_model_t *m, uint32_t now) {
         ui_fmt_age(age, sizeof(age), cm_age_ms(&m->elcon_rx, now));
         std::snprintf(b, sizeof(b), "Offline, %s ago", age);
     } else if (faults) {
-        unsigned first = 0, n = 0;
-        for (unsigned i = CM_EF_COUNT; i-- > 0;)
-            if (faults & (1u << i)) {
-                first = i;
-                n++;
-            }
-        if (n > 1)
-            std::snprintf(b, sizeof(b), "FAULT: %s +%u", cm_elcon_flag_name(first), n - 1);
-        else
-            std::snprintf(b, sizeof(b), "FAULT: %s", cm_elcon_flag_name(first));
+        ui_fmt_fault(b, sizeof(b), faults, cm_elcon_flag_name);
         dot = ring = ink = C_RED;
     } else {
         std::snprintf(b, sizeof(b), "Online  %u.%u V  %u.%u A", m->elcon_out_dv / 10u, m->elcon_out_dv % 10u,
@@ -287,7 +278,7 @@ void ui_event(ui_event_t ev, uint32_t now) {
 
     /* The Settings page uses the right knob and Back for its own menus. */
     if (s_page == PageSettings && ev != UI_EV_LEFT_CW && ev != UI_EV_LEFT_CCW && ev != UI_EV_LEFT_PRESS &&
-        ev != UI_EV_MARK && ui_settings_event(ev, now))
+        ev != UI_EV_MARK && ui_settings_event(ev))
         return;
     /* Diagnostics: the right knob scrolls both columns instead of jumping to Pack. */
     if (s_page == PageDiag && ui_diag_event(ev))
@@ -356,7 +347,7 @@ void ui_update(const cm_model_t *m, uint32_t now, const ui_status_t *st) {
         ui_diag_update(m, now, st);
         break;
     case PageSettings:
-        ui_settings_update(now);
+        ui_settings_update();
         break;
     default:
         break;

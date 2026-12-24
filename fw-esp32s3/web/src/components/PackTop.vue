@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import packTopSvg from '@/assets/bms/pack-top.svg?raw'
 import BoundSvg, { type SvgBinding } from './BoundSvg.vue'
-import { CELL_THERM_END, PACK, bitCount, fmtAge, fmtCelsius, fmtVolts } from '@/domain/names'
+import { CELL_THERM_END, FITTED_CELL_MASK, PACK, bitCount, fmtAge, fmtCelsius, fmtVolts } from '@/domain/names'
 import type { SegmentSnapshot, Snapshot } from '@/telemetry/model'
 
 // The pack from above (drawing from the monorepo dashboard). Each segment shows
@@ -12,7 +12,6 @@ import type { SegmentSnapshot, Snapshot } from '@/telemetry/model'
 const props = defineProps<{ snap: Snapshot }>()
 const selected = defineModel<number>({ required: true })
 
-const FITTED_CELL_MASK = (1 << PACK.cells) - 1
 
 function state(g: SegmentSnapshot, seg: number): string {
     if (seg >= PACK.fittedSegments) return 'unfitted'

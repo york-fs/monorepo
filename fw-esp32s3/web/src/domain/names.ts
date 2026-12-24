@@ -14,13 +14,16 @@ export const PACK = {
     cellTherms: 14,
 } as const
 
+/** Bits of the fitted cells in the balance and degraded masks. */
+export const FITTED_CELL_MASK = (1 << PACK.cells) - 1
+
 /** One past the last cell thermistor channel (18): channels 18-23 aren't fitted. */
 export const CELL_THERM_END = PACK.balancerTherms + PACK.cellTherms
 
 export const SEGMENT_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const
 
 /** Busbar where each BMS cell (C0-C13) is measured, from segment-sides.svg
- *  (same table as the LCD's stm32/App/ui_segment.c). */
+ *  (same table as the LCD's ui_segment.cc). */
 export const CELL_BUSBAR = ['A1', 'B4', 'A2', 'B5', 'A3', 'B6', 'A4', 'B7', 'A8', 'B3', 'A7', 'B2', 'A6', 'B1'] as const
 
 /** Drawing label for each cell thermistor channel 4-17. PROVISIONAL: the

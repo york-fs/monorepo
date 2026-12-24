@@ -51,17 +51,12 @@ void card_error(FRESULT r, const char *detail) {
 
 /* Only session files: S0001.CSV / S0001.CAN. No paths, so no way out of CMLOG. */
 bool valid_name(const char *n) {
-    if (std::strlen(n) != 9 || n[0] != 'S' || n[5] != '.')
-        return false;
-    for (int i = 1; i < 5; i++)
-        if (n[i] < '0' || n[i] > '9')
-            return false;
-    return std::strcmp(n + 6, "CSV") == 0 || std::strcmp(n + 6, "CAN") == 0;
+    return logger_session_of(n) != 0;
 }
 
 bool is_open_session(const char *n) {
     const log_status_t *ls = logger_status();
-    return ls->state == LOG_RECORDING && static_cast<unsigned long>(std::atoi(n + 1)) == ls->session;
+    return ls->state == LOG_RECORDING && logger_session_of(n) == ls->session;
 }
 
 void list(unsigned long start, bool paged) {

@@ -25,9 +25,9 @@ bool ui_diag_event(ui_event_t ev);
 void ui_diag_reset_scroll(void);
 
 void ui_settings_create(lv_obj_t *body);
-void ui_settings_update(uint32_t now);
+void ui_settings_update(void);
 /* Returns true if the event was used by the Settings page. */
-bool ui_settings_event(ui_event_t ev, uint32_t now);
+bool ui_settings_event(ui_event_t ev);
 /* Leaving the Settings page: cancels an open Format question. */
 void ui_settings_on_leave(void);
 /* The user confirmed Format: the main loop runs it (it blocks) and reports back. */

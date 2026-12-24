@@ -9,6 +9,7 @@ import { overview } from '@/domain/derived'
 import {
     CELL_BUSBAR,
     CELL_THERM_END,
+    FITTED_CELL_MASK,
     PACK,
     SEGMENT_FLAGS,
     SEGMENT_LETTERS,
@@ -26,7 +27,6 @@ const selected = defineModel<number>({ required: true })
 
 const o = computed(() => overview(props.snap))
 const seg = computed(() => props.snap.segments[selected.value])
-const cellMask = (1 << PACK.cells) - 1
 /** Fault, balancing and degraded flags come with the summary: only shown while it is fresh. */
 const summaryFresh = computed(() => seg.value?.summary.q === 'fresh')
 const flags = computed(() => (seg.value && summaryFresh.value ? flagNames(seg.value.flags, SEGMENT_FLAGS) : []))
@@ -89,10 +89,10 @@ const cellRange = computed(() => {
                     {{ cellRange.hi - cellRange.lo }} mV
                     <template v-if="cellRange.n < PACK.cells">(from {{ cellRange.n }} of {{ PACK.cells }} cells)</template>
                 </span>
-                <span>Balancing: {{ summaryFresh ? `${bitCount(seg.balance & cellMask)} cells` : '--' }}</span>
-                <span v-if="summaryFresh && seg.degraded & cellMask" class="amber">
-                    ! {{ bitCount(seg.degraded & cellMask) }} degraded
-                    reading{{ bitCount(seg.degraded & cellMask) === 1 ? '' : 's' }}
+                <span>Balancing: {{ summaryFresh ? `${bitCount(seg.balance & FITTED_CELL_MASK)} cells` : '--' }}</span>
+                <span v-if="summaryFresh && seg.degraded & FITTED_CELL_MASK" class="amber">
+                    ! {{ bitCount(seg.degraded & FITTED_CELL_MASK) }} degraded
+                    reading{{ bitCount(seg.degraded & FITTED_CELL_MASK) === 1 ? '' : 's' }}
                 </span>
             </div>
 

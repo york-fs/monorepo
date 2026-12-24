@@ -1,12 +1,12 @@
 /**
- * Session log reader (cm-log v1, docs/log-format.md).
+ * Session log reader (cm-log v1, docs/charger-monitor/log-format.md).
  *
  * Parses the CSV once into columns, builds chart series where anything not
  * fresh is a gap, and rebuilds the live-view Snapshot at any time so the pack
  * drawing can follow the cursor. The original samples are kept untouched;
  * drawing load is bounded separately by decimate().
  */
-import { CELL_THERM_END, ELCON_FAULT_MASK, MASTER_FLAG_SEGMENT_ERROR, PACK, isCharging, prechargeFaults } from '@/domain/names'
+import { CELL_THERM_END, ELCON_FAULT_MASK, MASTER_FLAG_SEGMENT_ERROR, PACK, SEGMENT_LETTERS, isCharging, prechargeFaults } from '@/domain/names'
 import type { Quality, Rx, SegmentSnapshot, Snapshot } from '@/telemetry/model'
 
 export interface LogEvent {
@@ -160,14 +160,9 @@ export function buildSeries(log: SessionLog): LogSeries {
     const sumQ = col(log, 'sum_q')
     const minMv = col(log, 'min_cell_mv')
     const maxMv = col(log, 'max_cell_mv')
-    const curQ = col(log, 'cur_q')
-    const pos = col(log, 'hv_pos_ma')
-    const neg = col(log, 'hv_neg_ma')
-    const fresh = (q: Float64Array, k: number) => q[k] === 2
 
     // Cell / balancer temperatures from fitted segments, fresh groups only.
-    const letters = 'ABCDE'.slice(0, PACK.fittedSegments).split('')
-    const segTemps = letters.map((L) => ({
+    const segTemps = SEGMENT_LETTERS.slice(0, PACK.fittedSegments).map((L) => ({
         tq: log.digits.get(`${L}_tq`) ?? [],
         ch: Array.from({ length: CELL_THERM_END }, (_, c) => col(log, `${L}_ch${c}_c`)),
     }))
@@ -184,19 +179,18 @@ export function buildSeries(log: SessionLog): LogSeries {
         }
         return v
     }
-    const cellTo = CELL_THERM_END
 
     return {
-        maxV: series(log, (k) => (fresh(sumQ, k) ? (maxMv[k] ?? NaN) / 1000 : null)),
-        minV: series(log, (k) => (fresh(sumQ, k) ? (minMv[k] ?? NaN) / 1000 : null)),
-        spreadMv: series(log, (k) => (fresh(sumQ, k) ? (maxMv[k] ?? NaN) - (minMv[k] ?? NaN) : null)),
+        maxV: measured('sum_q', 'max_cell_mv', 1000),
+        minV: measured('sum_q', 'min_cell_mv', 1000),
+        spreadMv: series(log, (k) => (sumQ[k] === 2 ? maxMv[k]! - minMv[k]! : null)),
         chargerA: measured('elc_q', 'elc_out_ma', 1000),
         chargerV: measured('elc_q', 'elc_out_mv', 1000),
         tractive: measured('pre_q', 'ts_v', 1),
-        hvPos: series(log, (k) => (fresh(curQ, k) ? (pos[k] ?? NaN) / 1000 : null)),
-        hvNeg: series(log, (k) => (fresh(curQ, k) ? (neg[k] ?? NaN) / 1000 : null)),
-        hotCell: series(log, (k) => tempStat(k, PACK.balancerTherms, cellTo, Math.max)),
-        coolCell: series(log, (k) => tempStat(k, PACK.balancerTherms, cellTo, Math.min)),
+        hvPos: measured('cur_q', 'hv_pos_ma', 1000),
+        hvNeg: measured('cur_q', 'hv_neg_ma', 1000),
+        hotCell: series(log, (k) => tempStat(k, PACK.balancerTherms, CELL_THERM_END, Math.max)),
+        coolCell: series(log, (k) => tempStat(k, PACK.balancerTherms, CELL_THERM_END, Math.min)),
         hotBalancer: series(log, (k) => tempStat(k, 0, PACK.balancerTherms, Math.max)),
     }
 }
