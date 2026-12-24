@@ -158,7 +158,10 @@ void update_header(const cm_model_t *m, uint32_t now, const ui_status_t *st) {
     } else {
         std::snprintf(b, sizeof(b), "CAN %lu kbit/s", static_cast<unsigned long>(st->can_bitrate / 1000u));
         ui_set_text(s_can.caption, b);
-        if (st->can_bus_off || st->can_error_passive) {
+        if (!st->can_running) {
+            ui_set_text(s_can.value, "CAN fault");
+            ui_set_color(s_can.value, C_AMBER);
+        } else if (st->can_bus_off || st->can_error_passive) {
             ui_set_text(s_can.value, st->can_bus_off ? "Bus off" : "Bus errors");
             ui_set_color(s_can.value, C_AMBER);
         } else {

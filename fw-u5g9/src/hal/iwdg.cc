@@ -7,41 +7,21 @@ constexpr uint32_t k_key_enable = 0xcccc;
 constexpr uint32_t k_key_write_access = 0x5555;
 constexpr uint32_t k_prescaler_256 = 6;
 constexpr uint32_t k_count_ms = 8; // LSI 32 kHz / 256
-constexpr uint32_t k_max_reload = 0xfff;
-constexpr unsigned k_early_wait_loops = 200000;
+constexpr uint32_t k_reload = IWDG_TIMEOUT_MS / k_count_ms - 1;
+static_assert(k_reload <= 0xfff);
+constexpr unsigned k_wait_loops = 200000;
+} // namespace
 
-bool start_iwdg(uint32_t timeout_ms, bool use_tick) {
-    const uint32_t counts = timeout_ms / k_count_ms;
-    if (counts == 0 || counts > k_max_reload + 1)
-        return false;
+void iwdg_start() {
     hal::set(DBGMCU->APB1FZR1, DBGMCU_APB1FZR1_DBG_IWDG_STOP);
     IWDG->KR = k_key_enable; // starts the LSI too
     IWDG->KR = k_key_write_access;
     IWDG->PR = k_prescaler_256;
-    IWDG->RLR = counts - 1;
+    IWDG->RLR = k_reload;
     // The new values take a few LSI cycles to reach the IWDG clock domain.
-    bool updated = false;
-    if (use_tick) {
-        updated = hal::wait(IWDG->SR, IWDG_SR_PVU | IWDG_SR_RVU, 0, 100);
-    } else {
-        for (unsigned n = 0; n < k_early_wait_loops; ++n) {
-            if ((IWDG->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) == 0) {
-                updated = true;
-                break;
-            }
-        }
+    for (unsigned n = 0; n < k_wait_loops && (IWDG->SR & (IWDG_SR_PVU | IWDG_SR_RVU)); ++n) {
     }
     IWDG->KR = k_key_reload;
-    return updated;
-}
-} // namespace
-
-void hal::iwdg_start_early(uint32_t timeout_ms) {
-    static_cast<void>(start_iwdg(timeout_ms, false));
-}
-
-bool iwdg_start(uint32_t timeout_ms) {
-    return start_iwdg(timeout_ms, true);
 }
 
 void iwdg_kick() {

@@ -10,6 +10,9 @@
  *   prune      card short of space: oldest closed session deleted, never the
  *              open one or the one being downloaded
  *   full       a card full of other data: no thrash of empty session files
+ *   retry      failed blocks are retried; a card that keeps failing ends the session
+ *   rawcan     the .CAN companion: only frames from the session itself
+ *   format     recording closes, the state shows, then the card is empty
  *   swap       card swapped while idle: LIST and READ report IO and the card
  *              is remounted, instead of an empty list until reset */
 #include <cstddef>
@@ -46,7 +49,8 @@ settings_t s_settings{};
 char s_tx[1u << 16]{};
 size_t s_tx_len = 0;
 FATFS s_setup_fs{};
-bool s_swapped = false; /* card pulled and reinserted: unusable until initialised again */
+unsigned s_fail_blocks = 0; /* transfers still to fail */
+bool s_swapped = false;     /* card pulled and reinserted: unusable until initialised again */
 
 } // namespace
 
@@ -54,6 +58,8 @@ bool s_swapped = false; /* card pulled and reinserted: unusable until initialise
 uint32_t uptime_ms() {
     return s_now;
 }
+
+static bool block_fails();
 
 uint32_t sdmmc_init() {
     s_swapped = false;
@@ -64,8 +70,16 @@ bool sdmmc_ready() {
     return true;
 }
 
+bool sdmmc_recover() {
+    return !s_swapped;
+}
+
+static bool block_fails() {
+    return s_fail_blocks && s_fail_blocks--;
+}
+
 bool sdmmc_read(uint32_t sector, uint8_t *data) {
-    if (sector >= k_sectors || s_swapped) {
+    if (sector >= k_sectors || s_swapped || block_fails()) {
         return false;
     }
     std::memcpy(data, s_disk + static_cast<size_t>(sector) * 512u, 512u);
@@ -73,7 +87,7 @@ bool sdmmc_read(uint32_t sector, uint8_t *data) {
 }
 
 bool sdmmc_write(uint32_t sector, const uint8_t *data) {
-    if (sector >= k_sectors || s_swapped) {
+    if (sector >= k_sectors || s_swapped || block_fails()) {
         return false;
     }
     std::memcpy(s_disk + static_cast<size_t>(sector) * 512u, data, 512u);
@@ -612,6 +626,71 @@ void full_mode() {
     ASSERT_TRUE(files == 1 && empty == 0 && exists("CMLOG/S0001.CSV"));
 }
 
+void retry_mode() {
+    format_disk();
+    run(3000, true, true);
+    ASSERT_TRUE(logger_status()->state == LOG_RECORDING && logger_status()->session == 1);
+
+    /* Two failures in a row, at various points of the write pattern: nothing is lost. */
+    for (int i = 0; i < 20; i++) {
+        s_fail_blocks = 2;
+        run(1350, true, true);
+    }
+    ASSERT_TRUE(logger_status()->state == LOG_RECORDING && logger_status()->session == 1);
+
+    /* A block that keeps failing ends the session, and a new one follows. */
+    s_fail_blocks = 1000;
+    run(1500, true, true);
+    ASSERT_TRUE(logger_status()->state == LOG_CARD_ERROR);
+    s_fail_blocks = 0;
+    run(3000, true, true);
+    ASSERT_TRUE(logger_status()->state == LOG_RECORDING && logger_status()->session == 2);
+
+    size_t n;
+    char *text = read_file("CMLOG/S0001.CSV", &n);
+    const LogSummary s = check_log(text, n);
+    ASSERT_TRUE(!s.closed && s.s_rows >= 25);
+    std::free(text);
+}
+
+void rawcan_mode() {
+    format_disk();
+    s_settings.raw_can_capture = true;
+    run(1000, false, false);
+    run(k_step_ms, true, false);
+    ASSERT_TRUE(logger_status()->state == LOG_RECORDING && logger_status()->raw_can);
+    const uint32_t start = s_now;
+    cm_frame_t f{.id = 0x04020003, .ext = true, .dlc = 2, .data = {0xab, 0xcd}, .t_ms = start - 1};
+    logger_can_frame(&f); /* received just before the session opened */
+    f.t_ms = start + 7;
+    logger_can_frame(&f);
+    ASSERT_TRUE(logger_status()->can_frames == 1);
+    run(6000, true, false);
+    size_t n;
+    char *text = read_file("CMLOG/S0001.CAN", &n);
+    ASSERT_TRUE(std::strcmp(text, "H,schema,cm-can,1\nH,session,1\nH,columns,F,t_ms,id,ide,dlc,data\n"
+                                  "F,7,04020003,E,2,ABCD\n") == 0);
+    std::free(text);
+}
+
+void format_mode() {
+    format_disk();
+    run(3000, true, true);
+    logger_prepare_format(s_now);
+    ASSERT_TRUE(logger_status()->state == LOG_FORMATTING);
+    size_t n;
+    char *text = read_file("CMLOG/S0001.CSV", &n);
+    const LogSummary s = check_log(text, n);
+    ASSERT_TRUE(s.closed && std::strcmp(s.close_reason, "format") == 0);
+    std::free(text);
+    run(500, true, true); /* fresh BMS data must not start a session on a card about to be wiped */
+    ASSERT_TRUE(logger_status()->state == LOG_FORMATTING);
+    ASSERT_TRUE(logger_format() && logger_status()->state == LOG_WAITING);
+    ASSERT_TRUE(!exists("CMLOG/S0001.CSV"));
+    run(1000, true, true);
+    ASSERT_TRUE(logger_status()->state == LOG_RECORDING && logger_status()->session == 1);
+}
+
 /* Bench 1C, 14 December: a card swapped while the logger waits is not noticed
  * (no card-detect pin). The file server must report the failure and have the
  * card remounted, not list an empty card until the next reset. */
@@ -676,6 +755,15 @@ TEST_F(Logger, Prune) {
 }
 TEST_F(Logger, Full) {
     full_mode();
+}
+TEST_F(Logger, Retry) {
+    retry_mode();
+}
+TEST_F(Logger, RawCan) {
+    rawcan_mode();
+}
+TEST_F(Logger, Format) {
+    format_mode();
 }
 TEST_F(Logger, Swap) {
     swap_mode();

@@ -1,10 +1,10 @@
 #include "hal.hh"
+#include "iwdg.hh"
+#include "rtc.hh"
 
 namespace {
 // SysTick is unavailable while switching SYSCLK. Leave the failed stage
 // visible via SWD rather than running peripherals from an unknown clock.
-constexpr uint32_t k_clock_fault_magic = 0xc10cf000u;
-constexpr unsigned k_clock_fault_reg = 1; // TAMP->BKP1R (BKP0R is owned by rtc_clock)
 volatile unsigned s_clock_fault;
 void ready(volatile const uint32_t &reg, uint32_t bits, unsigned stage) {
     for (unsigned n = 0; n < 2000000; ++n) {
@@ -17,7 +17,7 @@ void ready(volatile const uint32_t &reg, uint32_t bits, unsigned stage) {
     RCC->APB3ENR |= RCC_APB3ENR_RTCAPBEN;
     [[maybe_unused]] const uint32_t readback = RCC->APB3ENR;
     __DSB();
-    (&TAMP->BKP0R)[k_clock_fault_reg] = k_clock_fault_magic | (stage & 0xffu);
+    (&TAMP->BKP0R)[BACKUP_CLOCK_FAULT] = BACKUP_CLOCK_FAULT_MAGIC | (stage & 0xffu);
     for (;;)
         __WFI();
 }
@@ -26,7 +26,7 @@ void ready(volatile const uint32_t &reg, uint32_t bits, unsigned stage) {
 uint32_t SystemCoreClock = 4000000;
 
 void hal::clock_init() {
-    hal::iwdg_start_early(8000);
+    iwdg_start(); // first, so a hang at any later point resets the board
     enable(RCC->AHB3ENR, RCC_AHB3ENR_PWREN);
     set(PWR->CR3, PWR_CR3_REGSEL);
     ready(PWR->SVMSR, PWR_SVMSR_REGS, 1);

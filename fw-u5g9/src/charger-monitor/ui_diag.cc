@@ -171,14 +171,15 @@ void ui_diag_update(const cm_model_t *m, uint32_t now, const ui_status_t *st) {
         age(&r, name, worst, now, CM_TIMEOUT_SEGMENT_MS);
     }
     sb(&l, "\nCAN %lu kbit/s, listen-only %s\n", static_cast<unsigned long>(st->can_bitrate / 1000u),
-       st->can_monitor_mode ? "ON" : "OFF!");
+       st->can_running ? "ON" : "OFF!");
     sb(&l, "  rx %lu, dropped %lu, FIFO lost %lu\n", static_cast<unsigned long>(st->can_rx),
        static_cast<unsigned long>(st->can_queue_drops), static_cast<unsigned long>(st->can_fifo_lost));
     sb(&l, "  REC %lu, LEC %lu%s%s\n", static_cast<unsigned long>(st->can_rec), static_cast<unsigned long>(st->can_lec),
        st->can_error_passive ? ", ERROR PASSIVE" : "", st->can_bus_off ? ", BUS OFF" : "");
 
-    sb(&r, "\nLink: replay %lu, rx err %lu, drop %lu\n", static_cast<unsigned long>(st->replay_frames),
-       static_cast<unsigned long>(st->link_rx_errors), static_cast<unsigned long>(st->link_rx_dropped_lines));
+    sb(&r, "\nLink: replay %lu, rx err %lu, dropped rx %lu tx %lu\n", static_cast<unsigned long>(st->replay_frames),
+       static_cast<unsigned long>(st->link_rx_errors), static_cast<unsigned long>(st->link_rx_dropped_lines),
+       static_cast<unsigned long>(st->link_tx_dropped_lines));
     const sd_info_t *sd = sd_card_info();
     const log_status_t *ls = logger_status();
     if (sd->state == SD_READY && !sd->free_known)
@@ -196,8 +197,11 @@ void ui_diag_update(const cm_model_t *m, uint32_t now, const ui_status_t *st) {
     char iso[24];
     rtc_clock_iso(iso, sizeof iso);
     sb(&r, "Clock: %s\n", iso[0] ? iso : "not set (open the web page to set it)");
-    sb(&r, "FW %s, up %lu s\nLast reset: %s\nPack map %s", st->fw_version, static_cast<unsigned long>(now / 1000u),
-       watchdog_reset_cause(), CM_PACK_MAP_ID);
+    sb(&r, "FW %s, up %lu s\nLast reset: %s", st->fw_version, static_cast<unsigned long>(now / 1000u),
+       watchdog_reset_cause());
+    if (st->fault_pc)
+        sb(&r, ", hard fault at 0x%08lX", static_cast<unsigned long>(st->fault_pc));
+    sb(&r, "\nPack map %s", CM_PACK_MAP_ID);
 
     ui_set_text(s_left, lbuf);
     ui_set_text(s_right, rbuf);

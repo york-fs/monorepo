@@ -48,6 +48,8 @@ The data formats are in [log-format.md](log-format.md) and
   faults reported by a device.
 - Pages on the left knob: Overview, Pack, Diagnostics, Settings. Segment
   detail is a sub-page of Pack (a 2 x 4 busbar grid, one face at a time).
+- A CAN controller that is not running reads "CAN fault" in the header and is
+  restarted once a second.
 - Header: BMS and precharge state on the left, the charger (status, output
   V/A or FAULT) and a REC tag on the right.
 - Button 1 (PC0) is Back. Button 2 (PC1) is Mark and must be held 0.5 s.
@@ -57,14 +59,16 @@ The data formats are in [log-format.md](log-format.md) and
 - Boot animation on power-up and external reset; skipped after a watchdog
   or software reset, and by user input. A Mark still reaches the open
   recording. Device faults do not skip it.
-- IWDG with an 8 s timeout, which leaves room for slow SD operations. The
-  reset cause is shown.
+- IWDG with an 8 s timeout, which leaves room for slow SD operations. A hard
+  fault resets at once and the next boot shows its address. The reset cause is
+  on Diagnostics.
 
 ## SD logging
 
 - A session starts at the first fresh BMS status and closes cleanly after
   5 minutes without one. Missing charge-state frames never close it. A
   power loss leaves a readable file without a close record.
+- A failed 512-byte transfer is tried 3 times before it ends the session.
 - One snapshot row a second, plus event rows (faults, charge state,
   precharge and relays, balancing, quality changes, Marks).
 - Raw CAN companion file: available, off by default.

@@ -18,6 +18,10 @@ bool calendar_read(struct calendar *value);
 bool calendar_set(const struct calendar *value);
 
 #define BACKUP_REGISTERS 32u
+/* In use: 0 rtc_clock's valid marker, and these left by the previous boot. */
+#define BACKUP_CLOCK_FAULT 1u /* BACKUP_CLOCK_FAULT_MAGIC | failed clock_init stage */
+#define BACKUP_HARD_FAULT 2u  /* address of the faulting instruction */
+#define BACKUP_CLOCK_FAULT_MAGIC 0xc10cf000u
 /* Out-of-range indexes read 0. Writes fail without backup-domain access. */
 uint32_t backup_read(unsigned index);
 bool backup_write(unsigned index, uint32_t value);

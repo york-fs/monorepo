@@ -1,5 +1,5 @@
-/* Independent watchdog policy: the timeout, the kick points (callers) and the
- * reset-cause names. The registers are in hal/iwdg. */
+/* Reset-cause names and the kick used by the main loop and SD transfers. The
+ * registers are in hal/iwdg; clock_init() starts the watchdog. */
 #include "watchdog.hh"
 
 #include "hal/iwdg.hh"
@@ -32,10 +32,6 @@ void watchdog_capture_reset_cause(void) {
 
 const char *watchdog_reset_cause(void) {
     return s_cause;
-}
-
-void watchdog_start(void) {
-    static_cast<void>(iwdg_start(WATCHDOG_TIMEOUT_MS));
 }
 
 void watchdog_kick(void) {

@@ -24,6 +24,7 @@
 #include "cm_pack.h"
 #include "cm_wire.h"
 #include "file_server.hh"
+#include "hal/iwdg.hh"
 #include "hal/profile.hh"
 #include "hal/rtc.hh"
 #include "input.hh"
@@ -59,6 +60,7 @@ uint32_t s_last_replay_ms; // last injected frame
 bool s_seen_can, s_seen_replay;
 bool s_ui_dirty;
 uint32_t s_marks;
+uint32_t s_fault_pc; // the previous boot ended in a hard fault here, or 0
 uint32_t s_last_snapshot_ms;
 uint32_t s_format_at;
 bool s_format_pending;
@@ -123,12 +125,15 @@ void report(uint32_t now) {
 
     std::printf("# t=%" PRIu32 " can: %" PRIu32 "bit/s monitor=%s rx=%" PRIu32 " qdrop=%" PRIu32 " fifolost=%" PRIu32
                 " rec=%" PRIu32 " lec=%" PRIu32 "%s%s\r\n",
-                now, st.bitrate, st.monitor_mode ? "ON" : "OFF!", st.received, st.queue_drops, st.fifo_lost, rec, lec,
+                now, st.bitrate, st.running ? "ON" : "OFF!", st.received, st.queue_drops, st.fifo_lost, rec, lec,
                 passive ? " ERROR-PASSIVE" : "", off ? " BUS-OFF" : "");
     std::printf("# decode: total=%" PRIu32 " ok=%" PRIu32 " other=%" PRIu32 " badlen=%" PRIu32 " std=%" PRIu32
                 " linkdrop=%" PRIu32 "\r\n",
                 m->frames_total, m->frames_decoded, m->frames_other, m->frames_bad_len, m->frames_std_id,
                 g_link_tx_dropped_lines);
+    // Repeated: the ESP32 is still starting when the boot banner goes out.
+    if (s_fault_pc)
+        std::printf("# hard fault: previous boot stopped at 0x%08" PRIX32 "\r\n", s_fault_pc);
     std::printf("# replay: frames=%" PRIu32 " badline=%" PRIu32 " droppedline=%" PRIu32 " rxerr=%" PRIu32
                 " rxovf=%" PRIu32 "\r\n",
                 g_replay_frames, g_replay_bad_lines, g_link_rx_dropped_lines, g_link_rx_errors, g_link_rx_overflows);
@@ -354,19 +359,20 @@ void handle_event(ui_event_t ev, uint32_t now) {
 void app_init(void) {
     profile_start(); // first: paints the unused stack for the high-water mark
     watchdog_capture_reset_cause();
-    watchdog_start(); // first, so a hang during the rest of start-up also resets
     cm_model_init(&g_model);
     settings_load();
     // Start the UART before the first printf.
     link_rx_start();
     std::printf("\r\n# charger monitor " CM_FW_VERSION " boot, pack map " CM_PACK_MAP_ID
                 ", reset: %s, watchdog %u s\r\n",
-                watchdog_reset_cause(), WATCHDOG_TIMEOUT_MS / 1000u);
-    const uint32_t clock_fault = backup_read(1);
-    if ((clock_fault & 0xffffff00u) == 0xc10cf000u) {
-        backup_write(1, 0);
+                watchdog_reset_cause(), IWDG_TIMEOUT_MS / 1000u);
+    const uint32_t clock_fault = backup_read(BACKUP_CLOCK_FAULT);
+    if ((clock_fault & 0xffffff00u) == BACKUP_CLOCK_FAULT_MAGIC) {
+        backup_write(BACKUP_CLOCK_FAULT, 0);
         std::printf("# clock fault: previous boot failed at stage %" PRIu32 "\r\n", clock_fault & 0xffu);
     }
+    s_fault_pc = backup_read(BACKUP_HARD_FAULT);
+    backup_write(BACKUP_HARD_FAULT, 0);
     if (!can_rx_start())
         std::printf("# CAN start FAILED\r\n");
     lcd_init();
@@ -470,7 +476,7 @@ void app_poll(void) {
         can_rx_stats(&cs);
         can_rx_bus_state(&st.can_rec, &st.can_lec, &st.can_error_passive, &st.can_bus_off);
         st.can_bitrate = cs.bitrate;
-        st.can_monitor_mode = cs.monitor_mode;
+        st.can_running = cs.running;
         st.can_rx = cs.received;
         st.can_queue_drops = cs.queue_drops;
         st.can_fifo_lost = cs.fifo_lost;
@@ -482,6 +488,7 @@ void app_poll(void) {
         st.link_tx_dropped_lines = g_link_tx_dropped_lines;
         st.marks = s_marks;
         st.fw_version = CM_FW_VERSION;
+        st.fault_pc = s_fault_pc;
         ui_update(&g_model, now, &st);
     }
     const uint32_t t_lcd = uptime_ms();
@@ -493,15 +500,18 @@ void app_poll(void) {
     if (boot_screen_poll(uptime_ms()))
         boot_report(uptime_ms());
 
-    // Format confirmed on the Settings page: let a frame show "Formatting..."
+    // Format confirmed on the Settings page: let a frame and a snapshot show it
     // before the (blocking) format runs.
     if (ui_settings_take_format_request()) {
+        logger_prepare_format(now);
+        s_ui_dirty = true;
+        s_last_snapshot_ms = now - 500u;
         s_format_at = now + 300u;
         s_format_pending = true;
     }
     if (s_format_pending && static_cast<int32_t>(now - s_format_at) >= 0) {
         s_format_pending = false;
-        const bool ok = logger_format(uptime_ms());
+        const bool ok = logger_format();
         std::printf("# SD format %s\r\n", ok ? "done" : "FAILED");
         ui_settings_format_done(ok);
         s_ui_dirty = true;
@@ -533,6 +543,10 @@ void app_poll(void) {
 
     if (now - s_last_report_ms >= 1000u) {
         s_last_report_ms = now;
+        can_rx_stats_t cs;
+        can_rx_stats(&cs);
+        if (!cs.running && !can_rx_start())
+            std::printf("# CAN start FAILED\r\n");
         report(now);
         soak_report(now);
     }

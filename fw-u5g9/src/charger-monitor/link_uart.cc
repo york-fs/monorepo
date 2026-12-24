@@ -27,6 +27,7 @@ volatile uint32_t s_r; // advanced in the TX-complete ISR
 uint8_t s_rx[k_rx_len];
 volatile uint32_t s_rx_w; // ISR
 volatile uint32_t s_rx_r; // main loop
+bool s_rx_lost;           // ISR: bytes were dropped because the ring was full
 
 uint32_t used() {
     return (s_w + k_tx_len - s_r) % k_tx_len;
@@ -52,13 +53,19 @@ bool send(const char *ptr, uint32_t len, uint32_t reserve) {
 }
 
 void rx_push(uint32_t *w, uint8_t b) {
-    const uint32_t next = (*w + 1u) % k_rx_len;
-    if (next == s_rx_r) {
+    const uint32_t space = (s_rx_r + k_rx_len - *w - 1u) % k_rx_len;
+    if (space < (s_rx_lost ? 2u : 1u)) {
         g_link_rx_overflows = g_link_rx_overflows + 1;
+        s_rx_lost = true;
         return;
     }
+    if (s_rx_lost) { // the line with the gap must not read as a whole one
+        s_rx[*w] = k_rx_damaged;
+        *w = (*w + 1u) % k_rx_len;
+        s_rx_lost = false;
+    }
     s_rx[*w] = b;
-    *w = next;
+    *w = (*w + 1u) % k_rx_len;
 }
 } // namespace
 

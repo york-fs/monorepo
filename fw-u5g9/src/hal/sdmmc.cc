@@ -9,6 +9,10 @@ constexpr uint32_t k_data_errors =
     SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_TXUNDERR | SDMMC_STA_RXOVERR | SDMMC_STA_DABORT;
 constexpr uint32_t k_data_flags = k_data_errors | SDMMC_STA_DATAEND | SDMMC_STA_DBCKEND | SDMMC_STA_BUSYD0END;
 constexpr uint32_t k_status_errors = 0xfdffe008u;
+constexpr uint32_t k_clkcr_init = 60;                                              // 48 MHz / (2 * 60) = 400 kHz
+constexpr uint32_t k_clkcr_data = SDMMC_CLKCR_HWFC_EN | SDMMC_CLKCR_WIDBUS_0 | 2u; // 4-bit, 12 MHz
+constexpr uint32_t k_block_ms = 600;                                               // SDXC cards may be busy for 500 ms
+constexpr uint32_t k_block_clocks = k_block_ms * 12000;
 uint32_t s_rca;
 uint32_t s_blocks;
 bool s_block_addressed;
@@ -54,15 +58,18 @@ bool command(unsigned index, uint32_t argument, Reply reply = Reply::Status, boo
     return reply != Reply::Status || !(SDMMC1->RESP1 & k_status_errors);
 }
 
-bool initialise() {
-    using namespace hal;
-    enable(RCC->AHB2ENR1, RCC_AHB2ENR1_SDMMC1EN);
-    set(RCC->AHB2RSTR1, RCC_AHB2RSTR1_SDMMC1RST);
+void reset_controller(uint32_t clkcr) {
+    hal::set(RCC->AHB2RSTR1, RCC_AHB2RSTR1_SDMMC1RST);
     __DSB();
-    clear(RCC->AHB2RSTR1, RCC_AHB2RSTR1_SDMMC1RST);
-    SDMMC1->CLKCR = 60; // 48 MHz / (2 * 60) = 400 kHz
+    hal::clear(RCC->AHB2RSTR1, RCC_AHB2RSTR1_SDMMC1RST);
+    SDMMC1->CLKCR = clkcr;
     SDMMC1->POWER = SDMMC_POWER_PWRCTRL;
     delay_ms(3);
+}
+
+bool initialise() {
+    hal::enable(RCC->AHB2ENR1, RCC_AHB2ENR1_SDMMC1EN);
+    reset_controller(k_clkcr_init);
     if (!command(0, 0, Reply::None))
         return false;
     const bool v2 = command(8, 0x1aa, Reply::Interface);
@@ -94,7 +101,7 @@ bool initialise() {
         return false;
     if (!command(55, s_rca) || !command(6, 2))
         return false;
-    SDMMC1->CLKCR = SDMMC_CLKCR_HWFC_EN | SDMMC_CLKCR_WIDBUS_0 | 2u; // 4-bit, 12 MHz
+    SDMMC1->CLKCR = k_clkcr_data;
     return sdmmc_ready();
 }
 
@@ -102,7 +109,7 @@ bool block(uint32_t sector, uint8_t *rx, const uint8_t *tx) {
     if (sector >= s_blocks || !hal::wait(SDMMC1->STA, SDMMC_STA_DPSMACT, 0, 100))
         return false;
     SDMMC1->ICR = k_data_flags;
-    SDMMC1->DTIMER = 3000000;
+    SDMMC1->DTIMER = k_block_clocks;
     SDMMC1->DLEN = 512;
     SDMMC1->DCTRL = (9u << SDMMC_DCTRL_DBLOCKSIZE_Pos) | (rx ? SDMMC_DCTRL_DTDIR : 0);
     if (!command(rx ? 17 : 24, s_block_addressed ? sector : sector * 512, Reply::Status, true))
@@ -111,7 +118,7 @@ bool block(uint32_t sector, uint8_t *rx, const uint8_t *tx) {
     unsigned offset = 0;
     for (;;) {
         const auto flags = SDMMC1->STA;
-        if ((flags & k_data_errors) || uptime_ms() - start > 250)
+        if ((flags & k_data_errors) || uptime_ms() - start > k_block_ms)
             return false;
         // Service the FIFO in eight-word bursts at the half-full threshold.
         // FatFs may supply a buffer without word alignment.
@@ -168,4 +175,13 @@ bool sdmmc_read(uint32_t sector, uint8_t *data) {
 }
 bool sdmmc_write(uint32_t sector, const uint8_t *data) {
     return block(sector, nullptr, data);
+}
+
+bool sdmmc_recover() {
+    if (!s_blocks)
+        return false;
+    reset_controller(k_clkcr_data);
+    // The first status can still carry the failed transfer's error bits, which
+    // reading clears. A swapped card doesn't answer to the old address.
+    return sdmmc_ready() || sdmmc_ready();
 }

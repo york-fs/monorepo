@@ -1,5 +1,5 @@
-/* The monitor's watchdog policy (watchdog.cc) against a fake IWDG and reset
- * flags: cause names and their precedence, the 8 s timeout and kicks. */
+/* The monitor's reset causes (watchdog.cc) against fake reset flags: names,
+ * their precedence, and kicks. */
 #include "watchdog.hh"
 #include "hal/iwdg.hh"
 #include <gtest/gtest.h>
@@ -7,17 +7,12 @@
 #include <cstring>
 
 namespace {
-uint32_t s_flags, s_takes, s_timeout, s_kicks;
+uint32_t s_flags, s_takes, s_kicks;
 
 void expect(uint32_t flags, const char *name) {
     ASSERT_TRUE(std::strcmp(watchdog_cause_name(flags), name) == 0);
 }
 } // namespace
-
-bool iwdg_start(uint32_t timeout_ms) {
-    s_timeout = timeout_ms;
-    return true;
-}
 
 void iwdg_kick(void) {
     s_kicks++;
@@ -61,9 +56,6 @@ TEST(Watchdog, CausesAndKicks) {
     ASSERT_TRUE(std::strcmp(watchdog_reset_cause(), "watchdog") == 0);
     ASSERT_TRUE(std::strcmp(watchdog_reset_cause(), "watchdog") == 0 && s_takes == 1);
 
-    /* The product's timeout and kicks reach the HAL. */
-    watchdog_start();
-    ASSERT_TRUE(s_timeout == WATCHDOG_TIMEOUT_MS && s_timeout == 8000u);
     watchdog_kick();
     watchdog_kick();
     ASSERT_TRUE(s_kicks == 2);

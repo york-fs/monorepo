@@ -18,7 +18,6 @@ inline void enable(volatile uint32_t &reg, uint32_t mask) {
     __DSB();
 }
 void clock_init();
-void iwdg_start_early(uint32_t timeout_ms);
 void irq_enable(IRQn_Type irq, unsigned priority);
 bool wait(volatile const uint32_t &reg, uint32_t mask, uint32_t value, uint32_t timeout_ms);
 } // namespace hal

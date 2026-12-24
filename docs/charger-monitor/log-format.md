@@ -15,7 +15,7 @@ The next session number is one more than the highest number found in `CMLOG/`.
 - **Start:** a session starts at the first fresh BMS status frame (0x200 from node 0x03).
 - **Clean close:** after 5 minutes with no fresh BMS status, with reason `bms_silent_5min`. Missing charge-state frames (0x203) alone never close a session. The next fresh BMS status starts a new session.
 - **Format:** formatting the card closes the open session first, with reason `format`.
-- **Power loss or a write error:** the file keeps what was written but has no `C` record, which marks it incomplete. A write error also puts the card back into detection, while live display and CAN carry on.
+- **Power loss or a write error** (after 3 tries): the file keeps what was written but has no `C` record, which marks it incomplete. A write error also puts the card back into detection, while live display and CAN carry on.
 - **Buffering:** CSV 64 KB and raw CAN 128 KB in RAM. Writes go out in chunks of up to 16 KB per main-loop pass, with `f_sync` every 5 s. A record that doesn't fit in the buffer is dropped and counted (`E,DROPPED`, and the close record).
 
 ## CSV records

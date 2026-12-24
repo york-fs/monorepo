@@ -48,13 +48,16 @@ bool can_rx_pop(cm_frame_t *out) {
 }
 
 void can_rx_stats(can_rx_stats_t *out) {
-    *out = {s_received, s_dropped, s_lost, hal::fdcan::k_bitrate, bool(FDCAN1->CCCR & FDCAN_CCCR_MON)};
+    *out = {s_received, s_dropped, s_lost, hal::fdcan::k_bitrate, hal::fdcan::running()};
 }
 
 void can_rx_bus_state(uint32_t *rec, uint32_t *lec, bool *passive, bool *off) {
+    static uint32_t s_lec;
     const auto status = FDCAN1->PSR;
+    if ((status & FDCAN_PSR_LEC) != FDCAN_PSR_LEC) // all ones: no change since the last read
+        s_lec = status & FDCAN_PSR_LEC;
     *rec = (FDCAN1->ECR & FDCAN_ECR_REC) >> FDCAN_ECR_REC_Pos;
-    *lec = status & FDCAN_PSR_LEC;
+    *lec = s_lec;
     *passive = status & FDCAN_PSR_EP;
     *off = status & FDCAN_PSR_BO;
 }

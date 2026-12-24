@@ -458,15 +458,20 @@ void close_session(uint32_t now, const char *reason) {
         static_cast<unsigned long>(s_st.can_frames), static_cast<unsigned long>(s_st.can_dropped));
     if (!drain(&s_csv_ring, &s_csv, UINT32_MAX))
         return;
-    f_close(&s_csv);
+    FRESULT r = f_close(&s_csv);
     s_csv_open = false;
     if (s_can_open) {
         if (!drain(&s_can_ring, &s_can, UINT32_MAX))
             return;
-        f_close(&s_can);
+        const FRESULT rc = f_close(&s_can);
         s_can_open = false;
+        if (r == FR_OK)
+            r = rc;
     }
-    sd_card_refresh_free();
+    if (r != FR_OK)
+        fail(r);
+    else
+        sd_card_refresh_free();
 }
 
 uint32_t next_session_number(void) {
@@ -606,7 +611,7 @@ void logger_poll(const cm_model_t *m, uint32_t now, bool replay) {
 }
 
 void logger_can_frame(const cm_frame_t *f) {
-    if (!s_can_open)
+    if (!s_can_open || static_cast<int32_t>(f->t_ms - s_t0) < 0) /* queued before the session opened */
         return;
     char line[64];
     int n = std::snprintf(line, sizeof line, "F,%lu,%08lX,%c,%u,", static_cast<unsigned long>(f->t_ms - s_t0),
@@ -639,10 +644,13 @@ void logger_settings_changed(void) {
     /* raw CAN applies from the next session: nothing to do now */
 }
 
-bool logger_format(uint32_t now) {
+void logger_prepare_format(uint32_t now) {
     close_session(now, "format");
     s_formatting = true;
     s_st.state = LOG_FORMATTING;
+}
+
+bool logger_format(void) {
     const bool ok = sd_card_format();
     s_formatting = false;
     s_card_full = false;

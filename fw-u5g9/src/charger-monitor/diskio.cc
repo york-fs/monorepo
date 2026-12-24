@@ -9,8 +9,24 @@
 #include "watchdog.hh"
 
 namespace {
+constexpr unsigned k_tries = 3;
+
 DSTATUS s_status = STA_NOINIT;
 uint32_t s_sectors = 0;
+
+/* One CRC error or slow write must not end a recording. Kicks per attempt
+ * (each bounded by the timeouts): a format or long scan is many blocks but
+ * not a hang. */
+template <typename F>
+bool retry(F &&transfer) {
+    for (unsigned n = 1;; n++) {
+        watchdog_kick();
+        if (transfer())
+            return true;
+        if (n == k_tries || !sdmmc_recover())
+            return false;
+    }
+}
 } // namespace
 
 DSTATUS disk_status(BYTE pdrv) {
@@ -29,10 +45,9 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || (s_status & STA_NOINIT))
         return RES_NOTRDY;
     for (UINT i = 0; i < count; i++, buff += 512, sector++) {
-        /* Kick per block (each bounded by the timeouts): a format or long scan
-         * is many blocks but not a hang. See watchdog.c. */
-        watchdog_kick();
-        if (!sdmmc_read(static_cast<uint32_t>(sector), buff))
+        if (!retry([&] {
+                return sdmmc_read(static_cast<uint32_t>(sector), buff);
+            }))
             return RES_ERROR;
     }
     return RES_OK;
@@ -42,8 +57,9 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || (s_status & STA_NOINIT))
         return RES_NOTRDY;
     for (UINT i = 0; i < count; i++, buff += 512, sector++) {
-        watchdog_kick();
-        if (!sdmmc_write(static_cast<uint32_t>(sector), buff))
+        if (!retry([&] {
+                return sdmmc_write(static_cast<uint32_t>(sector), buff);
+            }))
             return RES_ERROR;
     }
     return RES_OK;

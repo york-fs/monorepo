@@ -14,6 +14,19 @@ bool idle() {
 }
 } // namespace
 
+// Power lost during a settings save can leave an uncorrectable ECC error in the
+// page. Reading it raises an NMI at every boot: clear the error and let the
+// record's CRC reject the data. Anything else is not recoverable.
+extern "C" void NMI_Handler() {
+    const uint32_t eccr = FLASH->ECCR;
+    const uintptr_t address = (eccr & FLASH_ECCR_BK_ECC ? k_bank2 : FLASH_BASE) + (eccr & FLASH_ECCR_ADDR_ECC);
+    if (!(eccr & FLASH_ECCR_ECCD) || address < reinterpret_cast<uintptr_t>(_persistent_start) ||
+        address >= reinterpret_cast<uintptr_t>(_persistent_end))
+        NVIC_SystemReset();
+    hal::set(FLASH->ECCR, FLASH_ECCR_ECCD);
+    __DSB();
+}
+
 bool flash_write_page(const void *page, const uint32_t *words, unsigned quad_words) {
     const auto address = reinterpret_cast<uintptr_t>(page);
     const auto first = reinterpret_cast<uintptr_t>(_persistent_start);

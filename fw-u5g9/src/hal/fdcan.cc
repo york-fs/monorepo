@@ -1,5 +1,14 @@
 #include "fdcan.hh"
 
+namespace {
+constexpr uint32_t k_passive = FDCAN_CCCR_MON | FDCAN_CCCR_DAR;
+}
+
+bool hal::fdcan::running() {
+    constexpr uint32_t k_stopped = FDCAN_CCCR_INIT | FDCAN_CCCR_CSA | FDCAN_CCCR_ASM;
+    return (FDCAN1->CCCR & (k_passive | k_stopped)) == k_passive;
+}
+
 bool hal::fdcan::start_monitor() {
     enable(RCC->APB1ENR2, RCC_APB1ENR2_FDCAN1EN);
     clear(FDCAN1->CCCR, FDCAN_CCCR_CSR);
@@ -9,7 +18,6 @@ bool hal::fdcan::start_monitor() {
     if (!wait(FDCAN1->CCCR, FDCAN_CCCR_INIT, FDCAN_CCCR_INIT, 10))
         return false;
     set(FDCAN1->CCCR, FDCAN_CCCR_CCE);
-    constexpr uint32_t k_passive = FDCAN_CCCR_MON | FDCAN_CCCR_DAR;
     FDCAN1->CCCR = FDCAN_CCCR_INIT | FDCAN_CCCR_CCE | k_passive;
     if ((FDCAN1->CCCR & k_passive) != k_passive)
         return false;

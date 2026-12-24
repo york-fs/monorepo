@@ -117,6 +117,19 @@ TEST(LinkUart, Link) {
     expect_line("OK");
     ASSERT_TRUE(g_link_rx_dropped_lines == 4);
 
+    /* Bytes lost to a full ring in the middle of a line: the two halves must
+     * not join up into a line that looks whole. */
+    s_rx_n = s_rx_i = 0;
+    for (unsigned i = 0; i < 4095 - 5; i++)
+        s_rx[s_rx_n++] = '\n';
+    for (const char *p = "R,00020003,E,0,\nR,0"; *p; p++)
+        s_rx[s_rx_n++] = static_cast<unsigned char>(*p);
+    link_uart_irq();
+    ASSERT_TRUE(link_rx_line() == nullptr);
+    receive("8020103,E,0,\nOK\n");
+    expect_line("OK");
+    ASSERT_TRUE(g_link_rx_dropped_lines == 5);
+
     /* Diagnostics leave LINK_TX_RESERVED bytes for protocol replies. Nothing drains. */
     s_fifo_room = 0;
     ASSERT_TRUE(queue(true, 10000, 'd'));

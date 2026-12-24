@@ -19,7 +19,7 @@ and forwards anything the PC types to the STM32.
 | `R,<id hex>,<E\|S>,<dlc>,<hex>` | Replay frame from the PC simulator. Applied to the model, never sent on CAN. Shown as REPLAY. |
 | `K,<key>` | Bench controls: `L+ L- LP R+ R- RP BACK MARK`. |
 
-Bytes with UART errors are dropped along with the rest of their line.
+Bytes with UART errors, or lost to a full receive buffer, take the rest of their line with them.
 
 ### Session files (v1, `fw-u5g9/src/charger-monitor/file_server.cc` <-> `fw-esp32s3/main/files.c`)
 The ESP32 asks and the STM32 answers. One request is in flight at a time, with a 1 s timeout and up to 3 tries.

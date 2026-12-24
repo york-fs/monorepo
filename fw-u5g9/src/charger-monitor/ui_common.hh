@@ -28,7 +28,7 @@
 /* Everything the pages show that isn't in the BMS model. */
 typedef struct {
     uint32_t can_bitrate;
-    bool can_monitor_mode;
+    bool can_running; /* started and listen-only */
     bool can_receiving;
     bool can_error_passive;
     bool can_bus_off;
@@ -38,6 +38,7 @@ typedef struct {
     uint32_t link_rx_errors, link_rx_dropped_lines, link_tx_dropped_lines;
     uint32_t marks;
     const char *fw_version;
+    uint32_t fault_pc; /* the previous boot ended in a hard fault here, or 0 */
 } ui_status_t;
 
 lv_obj_t *ui_box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg);
